@@ -27,7 +27,7 @@ struct StartupErrorView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 36))
                 .foregroundStyle(.orange)
-            Text("无法打开数据库")
+            Text("无法打开数据")
                 .font(.title3.weight(.semibold))
             Text(message)
                 .foregroundStyle(.secondary)

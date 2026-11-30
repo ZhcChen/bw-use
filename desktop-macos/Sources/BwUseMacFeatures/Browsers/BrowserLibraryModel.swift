@@ -465,8 +465,11 @@ public final class BrowserLibraryModel: ObservableObject {
         if !commit.failed.isEmpty {
             result.warnings.append("有 \(commit.failed.count) 个浏览器数据目录未能放到正式位置，已保留在 \(staged.staging.path)，下次启动应用时会自动再试")
         }
-        if !commit.backedUp.isEmpty {
-            result.warnings.append("新数据目录里已有 \(commit.backedUp.count) 个同名的旧目录，已改名备份（\(commit.backedUp.joined(separator: "、"))）")
+        if !commit.unmerged.isEmpty {
+            result.warnings.append("新数据目录里已有 \(commit.unmerged.count) 个同名目录，没有替换；导入的数据另存为 \(commit.unmerged.joined(separator: "、"))（位于 \(profiles.path)）")
+        }
+        if !commit.withoutData.isEmpty {
+            result.warnings.append("有 \(commit.withoutData.count) 个浏览器导入时没有带上数据目录，首次启动是全新的浏览器数据")
         }
         log.write(.info, "import", "导入完成", "browsers=\(result.importedBrowsers) groups=\(result.importedGroups) proxies=\(result.importedProxies) profiles=\(commit.moved) failed=\(commit.failed.count)")
         reload()

@@ -223,17 +223,19 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: paths.profilesDirectory.path).isEmpty)
     }
 
-    @Test func 已有同名残留目录时先备份再放入() throws {
+    @Test func 已有同名目录时不替换_导入副本另存() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let stale = paths.profilesDirectory.appendingPathComponent("b-old")
         try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
-        try Data("stale".utf8).write(to: stale.appendingPathComponent("marker"))
+        try Data("in-use".utf8).write(to: stale.appendingPathComponent("marker"))
         let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
         let staged = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
-        let result = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, inserted: staged.ids, profilesDirectory: paths.profilesDirectory, now: Date(timeIntervalSince1970: 100))
-        #expect(result.backedUp == [".replaced-b-old-100"])
-        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent(".replaced-b-old-100/marker").path))
-        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent("b-old/Default/Cookies").path))
+        let result = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, inserted: staged.ids.union(["b-bad"]), profilesDirectory: paths.profilesDirectory, now: Date(timeIntervalSince1970: 100))
+        #expect(result.unmerged == [".unmerged-b-old-100"])
+        #expect(result.withoutData == ["b-bad"])
+        #expect(try String(contentsOf: stale.appendingPathComponent("marker"), encoding: .utf8) == "in-use")
+        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent(".unmerged-b-old-100/Default/Cookies").path))
+        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent("b-new/Default/Cookies").path))
     }
 
     @Test func 旧版浏览器还开着时扫描能发现() throws {
@@ -293,9 +295,17 @@ import Testing
 
     @Test func 同一数据目录只能被一个实例使用() throws {
         defer { try? FileManager.default.removeItem(at: root) }
+        // 同一进程内复用（重新打开窗口不被自己挡住）
         let first = try DataDirectoryLock.acquire(paths.dataDirectory)
-        #expect(throws: DataDirectoryLock.Busy.self) { try DataDirectoryLock.acquire(paths.dataDirectory) }
-        _ = first
+        #expect(try DataDirectoryLock.acquire(paths.dataDirectory) === first)
+        // 另一个进程拿不到：用子进程尝试加锁
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        probe.arguments = ["-I", "-c", "import fcntl,sys; f=open(sys.argv[1],'a'); fcntl.flock(f, fcntl.LOCK_EX|fcntl.LOCK_NB)", paths.dataDirectory.appendingPathComponent(".bw-use.lock").path]
+        probe.standardError = FileHandle.nullDevice
+        try probe.run()
+        probe.waitUntilExit()
+        #expect(probe.terminationStatus != 0)
     }
 }
 
@@ -317,6 +327,9 @@ import Testing
         // 可空字段：旧版为 null 时保留为空，不当作缺失
         #expect(f.doNotTrack == nil)
         #expect(!replaced.contains("doNotTrack"))
+        // 可空字段缺失按空值处理
+        let missing = json.replacingOccurrences(of: #""audioNoiseSeed":7,"#, with: "")
+        #expect(LegacyImporter.decodeLegacyFingerprint(missing).fingerprint?.audioNoiseSeed == nil)
         let withDNT = json.replacingOccurrences(of: #""doNotTrack":null"#, with: #""doNotTrack":"1""#).replacingOccurrences(of: #""canvasNoiseSeed":42"#, with: #""canvasNoiseSeed":null"#)
         let g = try #require(LegacyImporter.decodeLegacyFingerprint(withDNT).fingerprint)
         #expect(g.doNotTrack == "1")

@@ -272,7 +272,11 @@ public enum LegacyImporter {
         let nullable: Set<String> = ["doNotTrack", "canvasNoiseSeed", "audioNoiseSeed"]
         var replaced: [String] = []
         for key in Set(merged.keys).union(nullable).sorted() {
-            guard let value = legacy[key] else { if !nullable.contains(key) { replaced.append(key) }; continue }
+            // 可空字段缺失按空值处理，与整体解码时一致
+            guard let value = legacy[key] else {
+                if nullable.contains(key) { merged[key] = NSNull() } else { replaced.append(key) }
+                continue
+            }
             if value is NSNull {
                 if nullable.contains(key) { merged[key] = NSNull() } else { replaced.append(key) }
                 continue
@@ -374,8 +378,10 @@ public enum LegacyImporter {
     struct CommitResult: Equatable {
         var moved = 0
         var failed: [String] = []
-        /// 新目录里已有同 id 的残留目录，已改名备份（不删除）。
-        var backedUp: [String] = []
+        /// 新目录里已有同 id 的目录：不替换，导入的副本改名保留在这里。
+        var unmerged: [String] = []
+        /// 写入了记录但没有暂存数据目录的浏览器（扫描后数据库有变化），首次启动是全新的数据。
+        var withoutData: [String] = []
     }
 
     /// 数据库写入成功后，把暂存目录里的数据目录挪到正式位置（同一卷上的重命名）。
@@ -387,14 +393,17 @@ public enum LegacyImporter {
         for id in ids.subtracting(inserted) {
             try? fm.removeItem(at: staging.appendingPathComponent(id, isDirectory: true))
         }
+        result.withoutData = inserted.subtracting(ids).sorted()
         for id in ids.intersection(inserted).sorted() {
             let from = staging.appendingPathComponent(id, isDirectory: true)
             let to = profilesDirectory.appendingPathComponent(id, isDirectory: true)
             do {
                 if fm.fileExists(atPath: to.path) {
-                    let backup = profilesDirectory.appendingPathComponent(".replaced-\(id)-\(Int(now.timeIntervalSince1970))", isDirectory: true)
-                    try fm.moveItem(at: to, to: backup)
-                    result.backedUp.append(backup.lastPathComponent)
+                    // 已有目录一律不替换（可能是用户在新版里用过的数据）；导入的副本改名保留，由用户决定
+                    let keep = profilesDirectory.appendingPathComponent(".unmerged-\(id)-\(Int(now.timeIntervalSince1970))", isDirectory: true)
+                    try fm.moveItem(at: from, to: keep)
+                    result.unmerged.append(keep.lastPathComponent)
+                    continue
                 }
                 try fm.moveItem(at: from, to: to)
                 result.moved += 1
