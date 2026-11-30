@@ -208,10 +208,16 @@ struct BrowserListView: View {
                 .monospacedDigit()
                 .padding(.horizontal, 10)
             BarDivider()
-            Button {} label: { Label("启动", systemImage: "play.fill") }
-                .comingSoon()
-            Button {} label: { Label("停止", systemImage: "stop.fill") }
-                .comingSoon()
+            Button {
+                let ids = model.tableSelection
+                Task { await model.launch(ids) }
+            } label: { Label("启动", systemImage: "play.fill") }
+                .disabled(model.tableSelection.allSatisfy { model.runState(of: $0) != nil })
+            Button {
+                let ids = model.tableSelection
+                Task { await model.stop(ids) }
+            } label: { Label("停止", systemImage: "stop.fill") }
+                .disabled(model.tableSelection.allSatisfy { model.runState(of: $0) == nil })
             Menu {
                 MoveToGroupItems(model: model, ids: model.tableSelection)
             } label: {
@@ -306,10 +312,11 @@ struct BrowserListView: View {
 
     private var statusColumn: some TableColumnContent<BrowserProfile, Never> {
         TableColumn("状态") { browser in
-            if model.runningIDs.contains(browser.id) {
-                StatusPill(title: "运行中", color: Theme.green)
-            } else {
-                StatusPill(title: "已停止", color: .secondary)
+            switch model.runState(of: browser.id) {
+            case .running: StatusPill(title: "运行中", color: Theme.green)
+            case .launching: StatusPill(title: "启动中", color: .orange)
+            case .stopping: StatusPill(title: "停止中", color: .orange)
+            case nil: StatusPill(title: "已停止", color: .secondary)
             }
         }
         .width(min: 72, ideal: 78)
@@ -395,17 +402,14 @@ struct BrowserListView: View {
     }
     private func actionCell(_ browser: BrowserProfile) -> some View {
         HStack(spacing: 2) {
-            Button {} label: {
-                Label("启动", systemImage: "play.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .imageScale(.small)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 78, height: 24)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+            RunButton(state: model.runState(of: browser.id)) {
+                let id = browser.id
+                if model.runState(of: id) == nil {
+                    Task { await model.launch([id]) }
+                } else {
+                    Task { await model.stop([id]) }
+                }
             }
-            .buttonStyle(.plain)
-            .opacity(0.75)
-            .comingSoon()
             .padding(.trailing, 4)
 
             Button {
@@ -436,6 +440,15 @@ struct BrowserListView: View {
 
     @ViewBuilder
     private func rowMenu(_ ids: Set<BrowserProfile.ID>) -> some View {
+        let stopped = ids.filter { model.runState(of: $0) == nil }
+        let active = ids.subtracting(stopped)
+        if !stopped.isEmpty {
+            Button(ids.count > 1 ? "启动 \(stopped.count) 个" : "启动") { Task { await model.launch(stopped) } }
+        }
+        if !active.isEmpty {
+            Button(ids.count > 1 ? "停止 \(active.count) 个" : "停止") { Task { await model.stop(active) } }
+        }
+        Divider()
         if ids.count == 1, let id = ids.first {
             Button("编辑…") { onEdit(id) }
                 .keyboardShortcut("e", modifiers: .command)
@@ -814,6 +827,54 @@ private struct BulkBarClearance: ViewModifier {
             content.contentMargins(.bottom, isActive ? 64 : 0, for: .scrollContent)
         } else {
             content
+        }
+    }
+}
+
+/// 列表行的启动 / 停止按钮（对应设计稿 `.run-btn`）。
+struct RunButton: View {
+    let state: BrowserRunState?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                switch state {
+                case .launching, .stopping:
+                    ProgressView().controlSize(.mini)
+                    Text(state == .launching ? "启动中" : "停止中")
+                case .running:
+                    Image(systemName: "stop.fill").imageScale(.small)
+                    Text("停止")
+                case nil:
+                    Image(systemName: "play.fill").imageScale(.small)
+                    Text("启动")
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(foreground)
+            .frame(width: 78, height: 24)
+            .background(Capsule().fill(background))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(state == .launching || state == .stopping)
+        .help(state == nil ? "启动浏览器" : "停止浏览器")
+    }
+
+    private var foreground: Color {
+        switch state {
+        case .running: Theme.red
+        case .launching, .stopping: .orange
+        case nil: .white
+        }
+    }
+
+    private var background: Color {
+        switch state {
+        case .running: Theme.red.opacity(0.12)
+        case .launching, .stopping: Color.orange.opacity(0.14)
+        case nil: Color.accentColor
         }
     }
 }

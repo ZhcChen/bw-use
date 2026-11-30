@@ -186,10 +186,10 @@ struct BrowserEditorView: View {
                 Button("取消", action: requestClose)
                     .keyboardShortcut(.cancelAction)
                 if !isEditing {
-                    Button("创建并启动") {}
-                        .comingSoon()
+                    Button("创建并启动") { save(launch: true) }
+                        .disabled(!canSave)
                 }
-                Button(isEditing ? "保存" : "创建", action: save)
+                Button(isEditing ? "保存" : "创建") { save() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
@@ -703,13 +703,17 @@ struct BrowserEditorView: View {
         if hasChanges { confirmingDiscard = true } else { onClose() }
     }
 
-    private func save() {
+    private func save(launch: Bool = false) {
         guard canSave else { return }
         var result = draft
         result.fingerprint = fingerprint
         do {
             switch route {
-            case .create, .duplicate: try model.createBrowser(result)
+            case .create, .duplicate:
+                try model.createBrowser(result)
+                if launch, let id = model.tableSelection.first {
+                    Task { await model.launch([id]) }
+                }
             case .edit(let id): try model.updateBrowser(id: id, with: result)
             }
             onClose()

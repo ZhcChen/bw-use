@@ -182,6 +182,8 @@ private struct SidebarFooter: View {
                     .fill(running > 0 ? Theme.green : Color.secondary.opacity(0.5))
                     .frame(width: 6, height: 6)
                 Text("\(running) 个运行中")
+                    .lineLimit(1)
+                    .fixedSize()
                 Spacer()
                 Text(verbatim: Self.version)
                     .foregroundStyle(.tertiary)

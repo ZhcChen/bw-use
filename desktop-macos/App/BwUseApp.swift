@@ -1,9 +1,11 @@
+import AppKit
 import BwUseMacFeatures
 import SwiftUI
 
 /// bw-use macOS 原生客户端入口。App target 只保留入口与资源，界面与逻辑都在本地包 BwUseMacFeatures。
 @main
 struct BwUseApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     // 身份由 Bundle ID 决定：Release 为正式版 org.nsngc.bw-use，Debug 为开发版 org.nsngc.bw-use.dev
     private let paths = AppPaths.resolve(identity: .current)
 
@@ -23,5 +25,12 @@ struct BwUseApp: App {
                 }
             }
         }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// 有浏览器在运行时先确认，再关闭全部浏览器后退出（见 AppTermination）。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { AppTermination.shouldTerminate(sender) }
     }
 }

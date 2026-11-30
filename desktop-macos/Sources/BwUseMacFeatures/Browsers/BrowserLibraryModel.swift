@@ -12,8 +12,10 @@ public final class BrowserLibraryModel: ObservableObject {
     @Published public var listTab: BrowserListTab = .all
     @Published public var osFilter: BrowserOS?
     @Published public var sortOrder: BrowserSortOrder = .newestFirst
-    /// 正在运行的浏览器；启动功能上线前始终为空。
+    /// 正在运行的浏览器（由 `runtime` 扫描进程得出）。
     @Published public private(set) var runningIDs: Set<String> = []
+    /// 启动中、运行中、停止中的浏览器状态。
+    @Published public private(set) var runStates: [String: BrowserRunState] = [:]
     @Published public var tableSelection: Set<BrowserProfile.ID> = []
     @Published public var errorMessage: String?
 
@@ -23,9 +25,12 @@ public final class BrowserLibraryModel: ObservableObject {
     /// 数据库打不开时的原因；不为 nil 时界面只显示错误页。
     public let startupError: String?
     private let repository: BrowserRepository?
+    public let log: AppLog
+    public private(set) var runtime: BrowserRuntime?
 
-    public init(paths: AppPaths) {
+    public init(paths: AppPaths, chrome: ChromeInstallation = .resolve()) {
         self.paths = paths
+        log = AppLog(directory: paths.logsDirectory)
         do {
             // 先确认没有越界到另一个版本（正式版 / 开发版）的数据，再创建目录
             try paths.validate()
@@ -37,6 +42,52 @@ public final class BrowserLibraryModel: ObservableObject {
             startupError = error.localizedDescription
         }
         reload()
+        if repository != nil {
+            let runtime = BrowserRuntime(paths: paths, chrome: chrome, log: log)
+            runtime.onChange = { [weak self] in self?.syncRunStates() }
+            runtime.onError = { [weak self] in self?.errorMessage = $0 }
+            self.runtime = runtime
+            AppTermination.register(runtime)
+            runtime.startMonitoring()
+        }
+    }
+
+    private func syncRunStates() {
+        guard let runtime else { return }
+        runStates = runtime.states
+        runningIDs = runtime.runningIDs
+    }
+
+    // MARK: 启动与停止
+
+    public func runState(of id: String) -> BrowserRunState? { runStates[id] }
+
+    /// 启动浏览器；多个时依次启动，单个失败不影响其余，最后汇总提示。
+    public func launch(_ ids: Set<BrowserProfile.ID>) async {
+        guard let runtime else { return }
+        var failures: [String] = []
+        for original in browsers where ids.contains(original.id) && runStates[original.id] == nil {
+            var browser = original
+            do {
+                // 早期创建、还没有指纹的浏览器：按其系统补生成一套并保存，再启动
+                if browser.fingerprint == nil {
+                    let draft = draftForEditing(browser)
+                    try requireRepository().updateBrowser(id: browser.id, with: draft)
+                    browser.fingerprint = draft.fingerprint
+                    browser.language = draft.language
+                }
+                try await runtime.launch(browser)
+                try? repository?.markOpened(id: browser.id)
+            } catch {
+                failures.append(ids.count > 1 ? "「\(browser.name)」：\(error.localizedDescription)" : error.localizedDescription)
+            }
+        }
+        reload()
+        if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+    }
+
+    public func stop(_ ids: Set<BrowserProfile.ID>) async {
+        await runtime?.stop(ids)
     }
 
     // MARK: 派生数据
@@ -202,6 +253,7 @@ public final class BrowserLibraryModel: ObservableObject {
     }
 
     public func deleteBrowsers(ids: Set<BrowserProfile.ID>) throws {
+        if !ids.isDisjoint(with: runStates.keys) { throw BrowserRuntimeError.alreadyRunning }
         try requireRepository().deleteBrowsers(ids: ids)
         reload()
     }

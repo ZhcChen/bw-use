@@ -32,6 +32,9 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
   - 新代码按功能分目录放在 `Sources/BwUseMacFeatures/<功能>/`，纯逻辑与界面分开，纯逻辑必须有单元测试。
   - 命令（仓库根目录）：`make desktop-macos.test`（swift test）、`make desktop-macos.build`（Debug）、`make desktop-macos.run [BW_USE_DATA_DIR=<临时目录>]`、`make desktop-macos.build.release`（Release 通用二进制）。产物在 `.artifacts/desktop-macos/`。
   - 不开 App Sandbox，目前 ad-hoc 签名；Developer ID 签名与公证在发布前另行处理。
+  - 启动浏览器（`Chrome/`）：用本机 Google Chrome，每个浏览器 `--user-data-dir=<数据目录>/profiles/<id>`、`--use-mock-keychain`；运行状态以进程列表为准（主进程参数带该目录且无 `--type=`）；带认证的代理由应用内本地转发（`Proxies/ProxyBridge.swift`）；退出应用时先关闭全部浏览器。
+  - 测试用假 Chrome：环境变量 `BW_USE_CHROME_EXECUTABLE` 指定可执行文件；真实 Chrome 集成测试默认跳过，手动执行 `BW_USE_REAL_CHROME_TEST=1 swift test --package-path desktop-macos --filter RealChrome`（无头、临时数据目录）。
+  - 开发验收不得启动导入进来的真实浏览器（profile），一律用临时数据目录里新建的浏览器。
 - **ui**：客户端界面以本模块的设计稿为准，先改设计稿、确认后再在客户端实现。设计稿不引入框架、不加构建步骤、不访问网络；颜色、间距等改动只改 `styles.css` 里的设计令牌；示例数据只用虚构内容。信息架构参考 RoxyBrowser，但视觉与品牌保持原创。验收用 Playwright 无头 Chromium 截图，截图放临时目录、用完删除。
 - **brand**：logo 与应用图标只在这里改，源文件是 SVG；各客户端的图标由 `make brand.export.<平台>` 生成后随客户端提交，客户端不自行绘制或修改图标。模块细则见 `brand/AGENTS.md`。
 - **desktop-windows**：纯原生 WPF 实现，最低 Windows 10。用户通知开工前只保留 `.gitkeep`，其他模块的设计也不必为 Windows 预留（品牌素材除外：由 `brand/` 统一提供，Windows 图标在开工时导出）。

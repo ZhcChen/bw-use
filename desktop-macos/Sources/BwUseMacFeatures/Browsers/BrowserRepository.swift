@@ -163,6 +163,11 @@ public final class BrowserRepository {
             guard changed == 1 else { throw BrowserLibraryError.browserNotFound }
         }
     }
+    /// 记录最近打开时间。
+    public func markOpened(id: String, at date: Date? = nil) throws {
+        try db.run("UPDATE browsers SET last_opened_at = ? WHERE id = ?", [.real((date ?? now()).timeIntervalSince1970), .text(id)])
+    }
+
     /// 把浏览器移到指定分组；`groupID` 为 nil 表示移出分组。
     public func moveBrowsers(ids: Set<String>, toGroup groupID: String?) throws {
         guard !ids.isEmpty else { return }
