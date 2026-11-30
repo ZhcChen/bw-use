@@ -16,6 +16,9 @@ enum GroupSheetMode: Identifiable {
 /// 侧边栏 + 浏览器列表，统一管理弹窗与确认框。
 struct LibraryView: View {
     @ObservedObject var model: BrowserLibraryModel
+    /// 启动参数 `--import-from <目录>`：启动后直接打开导入向导并扫描该目录（无需经系统选择面板）。
+    var importFrom: URL?
+    @State private var handledImportFrom = false
     @State private var editorRoute: BrowserEditorRoute?
     @State private var groupSheet: GroupSheetMode?
     /// 从编辑页新建分组时，创建后把分组回填到编辑页。
@@ -67,7 +70,13 @@ struct LibraryView: View {
         }
         .background(WindowTitleHider())
         .sheet(isPresented: $showsLegacyImport) {
-            LegacyImportSheet(model: model)
+            LegacyImportSheet(model: model, initialDirectory: handledImportFrom ? importFrom : nil)
+        }
+        .onAppear {
+            if importFrom != nil, !handledImportFrom {
+                handledImportFrom = true
+                showsLegacyImport = true
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .bwUseShowLegacyImport)) { _ in
             // 编辑页有未保存内容时不打断

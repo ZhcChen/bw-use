@@ -4,7 +4,10 @@ import SwiftUI
 public struct RootView: View {
     @StateObject private var model: BrowserLibraryModel
 
-    public init(paths: AppPaths) {
+    private let importFrom: URL?
+
+    public init(paths: AppPaths, importFrom: URL? = nil) {
+        self.importFrom = importFrom
         // 同一数据目录在整个进程里只有一个模型：重新打开窗口时复用，不会出现两套运行时、两次启动接续
         _model = StateObject(wrappedValue: BrowserLibraryModel.shared(for: paths))
     }
@@ -13,7 +16,7 @@ public struct RootView: View {
         if let message = model.startupError {
             StartupErrorView(message: message, databasePath: model.paths.databaseURL.path)
         } else {
-            LibraryView(model: model)
+            LibraryView(model: model, importFrom: importFrom)
         }
     }
 }

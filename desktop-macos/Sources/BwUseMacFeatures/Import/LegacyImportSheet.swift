@@ -21,6 +21,8 @@ struct LegacyImportSheet: View {
 
     @State private var phase: Phase = .choose
     @State private var directory: URL?
+    /// 启动参数 `--import-from` 传入的目录：打开时自动填好并开始扫描。
+    var initialDirectory: URL?
     @State private var errorMessage: String?
     @State private var options = LegacyImportOptions()
 
@@ -53,6 +55,12 @@ struct LegacyImportSheet: View {
                 .padding(.bottom, 16)
         }
         .frame(width: 600)
+        .onAppear {
+            if let initialDirectory, directory == nil {
+                directory = initialDirectory
+                startScan()
+            }
+        }
         .interactiveDismissDisabled(isBusy)
     }
 

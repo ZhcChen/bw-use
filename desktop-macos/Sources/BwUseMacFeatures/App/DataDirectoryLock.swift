@@ -21,11 +21,12 @@ public final class DataDirectoryLock {
     }
 
     public static func acquire(_ directory: URL) throws -> DataDirectoryLock {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // 目录已存在后再解析真实路径（/tmp 与 /private/tmp 等），保证同一目录只有一个键
         let key = directory.standardizedFileURL.resolvingSymlinksInPath().path
         registry.lock()
         defer { registry.unlock() }
         if let existing = held[key] { return existing }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let path = directory.appendingPathComponent(".bw-use.lock").path
         let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw ChildProcess.posixError(errno, "无法创建锁文件 \(path)") }

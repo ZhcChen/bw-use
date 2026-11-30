@@ -37,11 +37,14 @@ public final class BrowserLibraryModel: ObservableObject {
     private static var instances: [String: BrowserLibraryModel] = [:]
 
     /// 进程内按数据目录复用的模型。
+    /// 只缓存启动成功的模型：启动失败（例如数据目录被另一个实例占用）时，重新打开窗口会重试。
     public static func shared(for paths: AppPaths) -> BrowserLibraryModel {
+        // 先建目录再解析真实路径，保证目录创建前后得到同一个键
+        try? FileManager.default.createDirectory(at: paths.dataDirectory, withIntermediateDirectories: true)
         let key = paths.dataDirectory.standardizedFileURL.resolvingSymlinksInPath().path
         if let existing = instances[key] { return existing }
         let model = BrowserLibraryModel(paths: paths)
-        instances[key] = model
+        if model.startupError == nil { instances[key] = model }
         return model
     }
 
@@ -65,9 +68,8 @@ public final class BrowserLibraryModel: ObservableObject {
             if let known = try? repository?.browsers().map(\.id) {
                 let messages = LegacyImporter.recoverInterruptedImports(profilesDirectory: paths.profilesDirectory, knownIDs: Set(known))
                 messages.forEach { log.write(.warn, "import", $0) }
-                if messages.contains(where: { $0.contains("未合并") }) {
-                    errorMessage = messages.filter { $0.contains("未合并") }.joined(separator: "\n")
-                }
+                let notable = messages.filter { $0.contains("未合并") || $0.contains("失败") }
+                if !notable.isEmpty { errorMessage = notable.joined(separator: "\n") }
             }
             let runtime = BrowserRuntime(paths: paths, chrome: chrome, log: log)
             runtime.onChange = { [weak self] in self?.syncRunStates() }

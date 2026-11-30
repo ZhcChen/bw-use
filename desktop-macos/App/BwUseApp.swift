@@ -9,10 +9,17 @@ struct BwUseApp: App {
     // 身份由 Bundle ID 决定：Release 为正式版 org.nsngc.bw-use，Debug 为开发版 org.nsngc.bw-use.dev
     private let paths = AppPaths.resolve(identity: .current)
 
+    /// 启动参数 `--import-from <旧版 data 目录>`：启动后直接打开导入向导（自动化与命令行使用，免去系统选择面板）。
+    private static let importFromArgument: URL? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "--import-from"), index + 1 < args.count else { return nil }
+        return URL(fileURLWithPath: (args[index + 1] as NSString).expandingTildeInPath, isDirectory: true)
+    }()
+
     var body: some Scene {
         // 单窗口应用：用 Window 而不是 WindowGroup，避免窗口恢复或「新建窗口」出现多个主窗口（⌘N 留给新建浏览器）
         Window("bw-use", id: "main") {
-            RootView(paths: paths)
+            RootView(paths: paths, importFrom: Self.importFromArgument)
                 .frame(minWidth: 960, minHeight: 600)
         }
         .defaultSize(width: 1440, height: 900)
