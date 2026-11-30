@@ -399,7 +399,7 @@
         <thead><tr><th class="cb"><input type="checkbox"></th><th>名称</th><th>类型</th><th>地址</th><th>认证</th><th>出口 IP / 地区</th><th>连通性</th><th>使用中</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
-      <div class="statusbar"><span>共 ${D.proxies.length} 个代理</span><span>代理密码保存在系统钥匙串</span></div>`;
+      <div class="statusbar"><span>共 ${D.proxies.length} 个代理</span><span>代理密码保存在本机数据目录</span></div>`;
   }
 
   // —— 临时浏览器 ——
@@ -493,7 +493,7 @@
           ${field("类型", seg(["HTTP", "HTTPS", "SOCKS5"], "SOCKS5"))}
           ${field("地址", `<input class="input w-full mono" value="203.0.113.24"><span class="help">端口</span><input class="input w-s mono" value="1080">`)}
           ${field("用户名", `<input class="input w-full mono" value="user01">`)}
-          ${field("密码", `<input class="input w-full mono" type="password" value="secret"><span class="help">${icon("lock")}存钥匙串</span>`)}
+          ${field("密码", `<input class="input w-full mono" type="password" value="secret">`)}
           <div class="note" style="margin-top:8px"><span class="status ok">测试通过 · 182 ms · 美国 · 洛杉矶 · 203.0.113.24</span></div>
         </div>
         <div class="sh-foot"><button class="btn left" data-act="toast" data-msg="代理测试通过">${icon("bolt")}测试</button><button class="btn" data-act="close-sheet">取消</button><button class="btn primary" data-act="close-sheet">保存</button></div></div>`;
@@ -524,7 +524,7 @@
           </div>
           ${field("日志", seg(["不导入", "导入"], "不导入"))}
           ${field("孤立数据目录", seg(["跳过", "导入为未命名浏览器"], "跳过") + '<span class="help">发现 2 个没有记录的数据目录</span>')}
-          <div class="note warn-note">代理密码会转存到系统钥匙串；指纹扩展和 Dock 图标会在新位置重新生成，扩展自身保存的少量数据会重置，登录状态不受影响。</div>`;
+          <div class="note warn-note">指纹扩展和 Dock 图标会在新位置重新生成，扩展自身保存的少量数据会重置，登录状态不受影响。</div>`;
         foot = `<button class="btn left" data-act="sheet" data-sheet="import-1">上一步</button><button class="btn" data-act="close-sheet">取消</button><button class="btn primary" data-act="sheet" data-sheet="import-3">开始导入</button>`;
       } else if (step === 3) {
         body = `<div style="font-weight:500">正在导入… 32 / 51</div><div class="progress"><i></i></div>
@@ -532,7 +532,7 @@
             <div class="ok">${icon("check")}读取旧数据库（只读副本）</div>
             <div class="ok">${icon("check")}导入 13 个分组、7 个代理</div>
             <div class="run">${icon("refresh")}克隆浏览器数据目录：X 运营 02</div>
-            <div class="wait">${icon("clock")}写入钥匙串</div>
+            <div class="wait">${icon("clock")}写入浏览器与代理</div>
             <div class="wait">${icon("clock")}校验结果</div>
           </div>`;
         foot = `<button class="btn" data-act="sheet" data-sheet="import-4">（演示）跳到完成</button>`;
