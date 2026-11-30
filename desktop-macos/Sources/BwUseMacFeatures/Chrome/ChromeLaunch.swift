@@ -12,11 +12,31 @@ public struct ChromeInstallation: Equatable, Sendable {
         self.executableURL = executableURL
     }
 
-    public static func resolve(environment: [String: String] = ProcessInfo.processInfo.environment) -> ChromeInstallation {
+    /// 设置页选择的 Chrome 应用（UserDefaults，正式版与开发版各自独立）。
+    public static let appPathDefaultsKey = "chromeAppPath"
+
+    public static func resolve(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        configuredAppPath: String? = UserDefaults.standard.string(forKey: appPathDefaultsKey)
+    ) -> ChromeInstallation {
         if let path = environment[executableEnvironmentKey], !path.isEmpty {
             return ChromeInstallation(executableURL: URL(fileURLWithPath: path))
         }
-        return ChromeInstallation(executableURL: ChromeLocator.defaultAppURL.appendingPathComponent("Contents/MacOS/Google Chrome"))
+        let app = configuredAppPath.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? ChromeLocator.defaultAppURL
+        return ChromeInstallation(app: app)
+    }
+
+    /// 由 `.app` 包得到可执行文件（读 Info.plist 的 CFBundleExecutable）。
+    public init(app: URL) {
+        let plist = (try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")))
+            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+        let name = plist?["CFBundleExecutable"] as? String ?? "Google Chrome"
+        self.init(executableURL: app.appendingPathComponent("Contents/MacOS/\(name)"))
+    }
+
+    /// 可执行文件所在的 `.app` 包。
+    public var appURL: URL {
+        executableURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
     public var isInstalled: Bool { FileManager.default.isExecutableFile(atPath: executableURL.path) }

@@ -15,6 +15,8 @@ final class CDPPipe: @unchecked Sendable {
     private var pending: [Int: CheckedContinuation<Box, Error>] = [:]
     private var closed = false
     private let writeQueue = DispatchQueue(label: "org.nsngc.bw-use.cdp-write")
+    /// 写端是否已关闭；只在 writeQueue 上读写。fd 只能关一次：重复关闭可能关掉已被系统复用的 fd（EXC_GUARD 崩溃）。
+    private var writeClosed = false
     /// 事件回调：(method, params, sessionId)。在读线程调用。
     var onEvent: ((String, Message, String?) -> Void)?
     var onClose: (() -> Void)?
@@ -69,7 +71,8 @@ final class CDPPipe: @unchecked Sendable {
         guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
         data.append(0)
         let fd = writeFD
-        writeQueue.async {
+        writeQueue.async { [self] in
+            guard !writeClosed else { return }
             data.withUnsafeBytes { buffer in
                 var offset = 0
                 while offset < buffer.count {
@@ -121,13 +124,17 @@ final class CDPPipe: @unchecked Sendable {
         lock.unlock()
         waiting.values.forEach { $0.resume(throwing: ProtocolError(message: "调试管道已关闭")) }
         Darwin.close(readFD)
-        writeQueue.async { [writeFD] in Darwin.close(writeFD) }
+        close()
         onClose?()
     }
 
     /// 关闭写端：Chrome 读到 EOF 后会退出。
     func close() {
-        writeQueue.async { [writeFD] in Darwin.close(writeFD) }
+        writeQueue.async { [self] in
+            guard !writeClosed else { return }
+            writeClosed = true
+            Darwin.close(writeFD)
+        }
     }
 
     /// 建立一对管道：返回（父进程读、父进程写、子进程 fd3 读端、子进程 fd4 写端）。

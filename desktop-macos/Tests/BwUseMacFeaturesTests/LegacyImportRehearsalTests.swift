@@ -24,7 +24,7 @@ import Testing
         let cloneStart = Date()
         let staged = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
         var report = try repo.importLegacy(scan, options: .init(), chromeVersion: "142.0.0.0")
-        report.clonedProfiles = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: paths.profilesDirectory)
+        report.clonedProfiles = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: paths.profilesDirectory).moved
         print("导入：浏览器 \(report.importedBrowsers)，分组 \(report.importedGroups)，代理 \(report.importedProxies)，克隆数据目录 \(report.clonedProfiles)，跳过孤立目录 \(report.skippedOrphans)，用时 \(Int(Date().timeIntervalSince(cloneStart)))s")
         report.warnings.forEach { print("提示：\($0)") }
 

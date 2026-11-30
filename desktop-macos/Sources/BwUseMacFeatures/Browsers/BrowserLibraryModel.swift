@@ -47,6 +47,10 @@ public final class BrowserLibraryModel: ObservableObject {
         }
         reload()
         if repository != nil {
+            // 接续上次被中断的导入（写库后、挪目录前退出）
+            for message in LegacyImporter.recoverInterruptedImports(profilesDirectory: paths.profilesDirectory, knownIDs: Set(browsers.map(\.id))) {
+                log.write(.warn, "import", message)
+            }
             let runtime = BrowserRuntime(paths: paths, chrome: chrome, log: log)
             runtime.onChange = { [weak self] in self?.syncRunStates() }
             runtime.onError = { [weak self] in self?.errorMessage = $0 }
@@ -159,6 +163,76 @@ public final class BrowserLibraryModel: ObservableObject {
         reload()
     }
 
+    // MARK: 设置
+
+    public var chrome: ChromeInstallation? { runtime?.chrome }
+
+    /// 设置页更改 Chrome 位置；nil 恢复默认。只影响之后启动的浏览器。
+    public func setChromeApp(_ app: URL?) {
+        if let app {
+            UserDefaults.standard.set(app.path, forKey: ChromeInstallation.appPathDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: ChromeInstallation.appPathDefaultsKey)
+        }
+        runtime?.chrome = .resolve()
+        objectWillChange.send()
+    }
+
+    // MARK: 代理库
+
+    /// 代理库条目最近一次检测（只在本次运行内保留）。
+    @Published public private(set) var savedProxyChecks: [String: ExitStatus] = [:]
+    @Published public private(set) var checkingProxyIDs: Set<String> = []
+
+    @discardableResult
+    public func createSavedProxy(name: String, config: ProxyConfig) throws -> SavedProxy {
+        let proxy = try requireRepository().createSavedProxy(name: name, config: config)
+        reload()
+        return proxy
+    }
+
+    public func updateSavedProxy(id: String, name: String, config: ProxyConfig) throws {
+        try requireRepository().updateSavedProxy(id: id, name: name, config: config)
+        savedProxyChecks[id] = nil
+        reload()
+    }
+
+    public func deleteSavedProxies(ids: Set<String>) throws {
+        try requireRepository().deleteSavedProxies(ids: ids)
+        ids.forEach { savedProxyChecks[$0] = nil }
+        reload()
+    }
+
+    /// 使用这条代理（地址、端口、用户名都相同）的浏览器数量。
+    public func usageCount(of proxy: SavedProxy) -> Int {
+        browsers.filter {
+            guard let p = $0.proxy else { return false }
+            return p.scheme == proxy.config.scheme && p.host == proxy.config.host && p.port == proxy.config.port && p.username == proxy.config.username
+        }.count
+    }
+
+    public func checkSavedProxies(_ ids: Set<String>) async {
+        let targets = savedProxies.filter { ids.contains($0.id) && !checkingProxyIDs.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        checkingProxyIDs.formUnion(targets.map(\.id))
+        let checker = exitChecker
+        await withTaskGroup(of: (String, ExitStatus).self) { group in
+            for proxy in targets {
+                let config = proxy.config
+                let id = proxy.id
+                group.addTask {
+                    do { return (id, .ok(try await checker(config))) } catch {
+                        return (id, .failed(message: error.localizedDescription, at: Date()))
+                    }
+                }
+            }
+            for await (id, status) in group {
+                savedProxyChecks[id] = status
+                checkingProxyIDs.remove(id)
+            }
+        }
+    }
+
     /// 编辑页「测试」：检测尚未保存的代理配置。
     public func testProxy(_ proxy: ProxyConfig?) async throws -> ExitCheck {
         if let issue = proxy?.trimmed().validationIssue() { throw ProxyCheckError(message: issue) }
@@ -205,6 +279,8 @@ public final class BrowserLibraryModel: ObservableObject {
         case .allBrowsers: "全部浏览器"
         case .ungrouped: "未分组"
         case .group(let id): group(id: id)?.name ?? "分组"
+        case .proxies: "代理库"
+        case .settings: "设置"
         }
     }
 
@@ -367,9 +443,17 @@ public final class BrowserLibraryModel: ObservableObject {
         }
         progress(LegacyImportProgress(step: .finishing, done: 0, total: 1, current: ""))
         var result = report
-        result.clonedProfiles = await Task.detached {
+        let commit = await Task.detached {
             LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: profiles)
         }.value
+        result.clonedProfiles = commit.moved
+        if !commit.failed.isEmpty {
+            result.warnings.append("有 \(commit.failed.count) 个浏览器数据目录未能放到正式位置，已保留在 \(staged.staging.path)，下次启动应用时会自动再试")
+        }
+        if !commit.backedUp.isEmpty {
+            result.warnings.append("新数据目录里已有 \(commit.backedUp.count) 个同名的旧目录，已改名备份（\(commit.backedUp.joined(separator: "、"))）")
+        }
+        log.write(.info, "import", "导入完成", "browsers=\(result.importedBrowsers) groups=\(result.importedGroups) proxies=\(result.importedProxies) profiles=\(commit.moved) failed=\(commit.failed.count)")
         reload()
         sidebarSelection = .allBrowsers
         clearFilters()

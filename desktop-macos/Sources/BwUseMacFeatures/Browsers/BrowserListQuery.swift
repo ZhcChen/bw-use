@@ -5,6 +5,16 @@ public enum SidebarItem: Hashable, Sendable {
     case allBrowsers
     case ungrouped
     case group(String)
+    /// 工具与应用页面（不是浏览器范围）。
+    case proxies
+    case settings
+
+    public var isBrowserScope: Bool {
+        switch self {
+        case .allBrowsers, .ungrouped, .group: true
+        case .proxies, .settings: false
+        }
+    }
 }
 
 /// 列表顶栏的「全部 / 运行中」切换。
@@ -71,7 +81,7 @@ public struct BrowserListQuery: Equatable, Sendable {
 
     public func contains(_ browser: BrowserProfile) -> Bool {
         switch scope {
-        case .allBrowsers: true
+        case .allBrowsers, .proxies, .settings: true
         case .ungrouped: browser.groupID == nil
         case .group(let id): browser.groupID == id
         }

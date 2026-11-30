@@ -38,7 +38,7 @@ public final class BrowserRuntime {
     public var onError: ((String) -> Void)?
 
     let paths: AppPaths
-    let chrome: ChromeInstallation
+    var chrome: ChromeInstallation
     let log: AppLog
     /// 追加的 Chrome 参数（集成测试用无头模式等）。
     var extraArguments: [String] = []

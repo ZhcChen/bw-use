@@ -271,6 +271,25 @@ public final class BrowserRepository {
         return proxy
     }
 
+    public func updateSavedProxy(id: String, name rawName: String, config raw: ProxyConfig) throws {
+        let name = try Self.validatedName(rawName)
+        let config = raw.trimmed()
+        if let issue = config.validationIssue() { throw BrowserLibraryError.invalidProxy(issue) }
+        let changed = try db.run(
+            "UPDATE saved_proxies SET name = ?, scheme = ?, host = ?, port = ?, username = ?, password = ? WHERE id = ?",
+            [.text(name), .text(config.scheme.rawValue), .text(config.host), .integer(Int64(config.port)),
+             .text(config.username), .text(config.password), .text(id)]
+        )
+        guard changed == 1 else { throw BrowserLibraryError.invalidProxy("代理不存在，可能已被删除") }
+    }
+
+    /// 删除代理库条目；已经用了这条代理的浏览器保留各自的代理配置，不受影响。
+    public func deleteSavedProxies(ids: Set<String>) throws {
+        try db.transaction {
+            for id in ids { try db.run("DELETE FROM saved_proxies WHERE id = ?", [.text(id)]) }
+        }
+    }
+
     // MARK: 校验
 
     struct ValidatedFields {

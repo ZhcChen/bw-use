@@ -150,6 +150,11 @@ struct LegacyImportSheet: View {
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
             }
+            if !scan.runningLegacyProfiles.isEmpty {
+                Note(warning: true) {
+                    Text("旧版有 \(scan.runningLegacyProfiles.count) 个浏览器还开着。请先在旧版里关闭它们（或停止旧版服务），再点「上一步」重新扫描。浏览器开着时复制的登录数据可能不完整。")
+                }
+            }
             if scan.legacyLooksActive {
                 Note(warning: true) {
                     Text("旧版数据库在一分钟内有写入，旧版可能还在运行。建议先停止旧版服务再导入。")
@@ -247,7 +252,8 @@ struct LegacyImportSheet: View {
             Button("开始导入") { startImport(scan) }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(scan.browsersToImport.isEmpty && !(options.importOrphans && !scan.orphanProfileIDs.isEmpty) && scan.savedProxies.isEmpty)
+                .disabled(!scan.runningLegacyProfiles.isEmpty
+                    || (scan.browsersToImport.isEmpty && !(options.importOrphans && !scan.orphanProfileIDs.isEmpty) && scan.savedProxies.isEmpty))
         case .running:
             Spacer()
             Text("导入过程中请不要退出应用").font(.system(size: 11.5)).foregroundStyle(.secondary)

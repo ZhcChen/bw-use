@@ -74,12 +74,15 @@ struct SidebarView: View {
 
             // 以下入口按设计稿先摆出来，功能上线前不可选
             Section("工具") {
-                ComingSoonRow(title: "代理库", systemImage: "point.3.connected.trianglepath.dotted")
+                Label("代理库", systemImage: "point.3.connected.trianglepath.dotted")
+                    .badge(model.savedProxies.count)
+                    .tag(SidebarItem.proxies)
                 ComingSoonRow(title: "临时浏览器", systemImage: "bolt")
                 ComingSoonRow(title: "日志", systemImage: "doc.text")
             }
             Section("应用") {
-                ComingSoonRow(title: "设置", systemImage: "gearshape")
+                Label("设置", systemImage: "gearshape")
+                    .tag(SidebarItem.settings)
             }
         }
         .listStyle(.sidebar)

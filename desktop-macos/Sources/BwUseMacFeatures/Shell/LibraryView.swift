@@ -38,7 +38,11 @@ struct LibraryView: View {
             // 侧边栏开关属于侧边栏这一栏的工具栏，要加在这一栏上才能去掉
             .hidingSidebarToggle()
         } detail: {
-            if let route = editorRoute {
+            if model.sidebarSelection == .proxies {
+                ProxyLibraryView(model: model)
+            } else if model.sidebarSelection == .settings {
+                SettingsView(model: model, onImportLegacy: { showsLegacyImport = true })
+            } else if let route = editorRoute {
                 BrowserEditorView(
                     model: model,
                     route: route,

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import BwUseMacFeatures
@@ -84,7 +85,7 @@ import Testing
         let options = LegacyImportOptions(importOrphans: orphans)
         let staged = try LegacyImporter.stageProfiles(scan: scan, options: options, profilesDirectory: paths.profilesDirectory) { _ in }
         var report = try repo.importLegacy(scan, options: options, chromeVersion: "142.0.0.0")
-        report.clonedProfiles = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: paths.profilesDirectory)
+        report.clonedProfiles = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: paths.profilesDirectory).moved
         return report
     }
 
@@ -187,5 +188,98 @@ import Testing
         #expect(throws: LegacyImportError.insideCurrentData) {
             try LegacyImporter.scan(legacyDirectory: paths.dataDirectory, currentPaths: paths, existingBrowserIDs: [])
         }
+    }
+
+    @Test func 分组在新库改名后重新导入不失败() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try BrowserRepository.open(at: paths.databaseURL)
+        _ = try runImport(repo)
+        try repo.renameGroup(id: "g1", to: "电商（改名）")
+        let again = try runImport(repo, existing: Set(try repo.browsers().map(\.id)))
+        #expect(again.importedGroups == 0)
+        #expect(try repo.groups().filter { $0.id == "g1" }.map(\.name) == ["电商（改名）"])
+    }
+
+    @Test func 挪目录失败时保留暂存_下次启动接续() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try BrowserRepository.open(at: paths.databaseURL)
+        let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
+        let staged = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
+        _ = try repo.importLegacy(scan, options: .init(), chromeVersion: "142.0.0.0")
+        // 模拟写库后、挪目录前中断：什么都不挪
+        #expect(!FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent("b-old").path))
+        let messages = LegacyImporter.recoverInterruptedImports(profilesDirectory: paths.profilesDirectory, knownIDs: Set(try repo.browsers().map(\.id)))
+        #expect(messages.count == 2)
+        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent("b-old/Default/Cookies").path))
+        #expect(!FileManager.default.fileExists(atPath: staged.staging.path))
+    }
+
+    @Test func 写库前中断的暂存数据在启动时清理() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
+        let staged = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
+        _ = LegacyImporter.recoverInterruptedImports(profilesDirectory: paths.profilesDirectory, knownIDs: [])
+        #expect(!FileManager.default.fileExists(atPath: staged.staging.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: paths.profilesDirectory.path).isEmpty)
+    }
+
+    @Test func 已有同名残留目录时先备份再放入() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stale = paths.profilesDirectory.appendingPathComponent("b-old")
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+        try Data("stale".utf8).write(to: stale.appendingPathComponent("marker"))
+        let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
+        let staged = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
+        let result = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: paths.profilesDirectory, now: Date(timeIntervalSince1970: 100))
+        #expect(result.backedUp == [".replaced-b-old-100"])
+        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent(".replaced-b-old-100/marker").path))
+        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent("b-old/Default/Cookies").path))
+    }
+
+    @Test func 旧版浏览器还开着时扫描能发现() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appendingPathComponent("fake-chrome")
+        try "#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.1; done\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let spawned = try ChildProcess.spawn(
+            executable: script, arguments: ["--user-data-dir=\(legacy.appendingPathComponent("profiles/b-new").path)"],
+            environment: [:], logURL: root.appendingPathComponent("fake.log")
+        ) { _ in }
+        defer { kill(spawned.pid, SIGKILL) }
+        Thread.sleep(forTimeInterval: 0.3)
+        let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
+        #expect(scan.runningLegacyProfiles == ["b-new"])
+    }
+}
+
+@Suite struct LegacyFieldParsingTests {
+    @Test func 指纹缺字段时只补这几项() throws {
+        let json = #"{"userAgent":"UA-1","platform":"Win32","screenWidth":null,"screenHeight":1080,"hardwareConcurrency":8,"deviceMemory":8,"webglVendor":"V","webglRenderer":"R","timezone":"Asia/Tokyo","timezoneOffset":-540,"devicePixelRatio":1,"maxTouchPoints":null,"doNotTrack":null,"canvasNoiseSeed":42,"audioNoiseSeed":7,"webrtcPolicy":"public_only","connectionType":"wifi","connectionDownlink":10,"connectionRtt":50,"mediaDevices":{"audioinput":1,"videoinput":null,"audiooutput":1},"fonts":["Arial"]}"#
+        let (fp, replaced) = LegacyImporter.decodeLegacyFingerprint(json)
+        let f = try #require(fp)
+        #expect(f.userAgent == "UA-1")
+        #expect(f.platform == "Win32")
+        #expect(f.canvasNoiseSeed == 42)
+        #expect(f.timezone == "Asia/Tokyo")
+        #expect(f.screenHeight == 1080)
+        #expect(f.mediaDevices.audioinput == 1)
+        #expect(replaced.contains("screenWidth"))
+        #expect(replaced.contains("maxTouchPoints"))
+        #expect(!replaced.contains("userAgent"))
+        #expect(LegacyImporter.decodeLegacyFingerprint("{bad").fingerprint == nil)
+    }
+
+    @Test func 语言规整() {
+        #expect(LegacyImporter.normalizedLanguage(" zh_CN ") == "zh-CN")
+        #expect(LegacyImporter.normalizedLanguage("") == nil)
+        #expect(BrowserRepository.normalizedLanguageForImport("bad lang!") == BrowserDraft.defaultLanguage)
+    }
+
+    @Test func 不规范代理按原值保留() {
+        #expect(LegacyImporter.parseLegacyProxy(#"{"host":"1.2.3.4","port":" 8080 "}"#)?.port == 8080)
+        let odd = #"{"host":"bad host","port":8080,"username":"u","password":"p"}"#
+        #expect(LegacyImporter.parseLegacyProxy(odd) == nil)
+        #expect(LegacyImporter.parseLegacyProxy(odd, strict: false)?.host == "bad host")
+        #expect(LegacyImporter.parseLegacyProxy(#"{"port":8080}"#, strict: false) == nil)
     }
 }
