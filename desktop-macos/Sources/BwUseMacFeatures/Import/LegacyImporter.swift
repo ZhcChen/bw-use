@@ -50,6 +50,8 @@ public struct LegacyScan: Sendable {
     public let browsersWithoutProfile: [String]
     /// 新库里已经存在、会跳过的浏览器 id。
     public let alreadyImportedIDs: Set<String>
+    /// 扫描时新库里已有的全部浏览器 id（孤立目录同样不能覆盖它们）。
+    public let existingBrowserIDs: Set<String>
     /// 浏览器数据目录占用的空间（字节）。
     public let profilesBytes: Int64
     /// 旧版数据库最近一分钟内有写入，旧版可能还在运行。
@@ -59,6 +61,8 @@ public struct LegacyScan: Sendable {
     public let warnings: [String]
 
     public var browsersToImport: [LegacyBrowser] { browsers.filter { !alreadyImportedIDs.contains($0.id) } }
+    /// 可导入的孤立目录（新库里已有同 id 的不算）。
+    public var importableOrphans: [String] { orphanProfileIDs.filter { !existingBrowserIDs.contains($0) } }
 }
 
 /// 用户在扫描结果页做的选择。
@@ -81,6 +85,8 @@ public struct LegacyImportReport: Sendable, Equatable {
     public var skippedProxies = 0
     public var clonedProfiles = 0
     public var importedOrphans = 0
+    /// 这次实际写入的浏览器 id（只有它们的数据目录会从暂存挪到正式位置）。
+    public var insertedIDs: Set<String> = []
     public var skippedOrphans = 0
     public var warnings: [String] = []
 }
@@ -89,12 +95,14 @@ public enum LegacyImportError: LocalizedError, Equatable {
     case notLegacyDirectory(String)
     case insideCurrentData
     case unreadableDatabase(String)
+    case legacyBrowsersRunning(Int)
 
     public var errorDescription: String? {
         switch self {
         case .notLegacyDirectory(let path): "\(path) 里没有旧版数据库 browsers.db，请选择旧版的 data 目录"
         case .insideCurrentData: "不能选择当前应用自己的数据目录"
         case .unreadableDatabase(let message): "无法读取旧版数据库：\(message)"
+        case .legacyBrowsersRunning(let count): "旧版还有 \(count) 个浏览器开着，请先关闭（或停止旧版服务）再导入"
         }
     }
 }
@@ -225,6 +233,7 @@ public enum LegacyImporter {
             orphanProfileIDs: orphans,
             browsersWithoutProfile: withoutProfile,
             alreadyImportedIDs: browserIDs.intersection(existingBrowserIDs),
+            existingBrowserIDs: existingBrowserIDs,
             profilesBytes: bytes,
             legacyLooksActive: now.timeIntervalSince(newestWrite) < 60,
             runningLegacyProfiles: running,
@@ -259,9 +268,15 @@ public enum LegacyImporter {
         let decodes: ([String: Any]) -> Fingerprint? = { object in
             (try? JSONSerialization.data(withJSONObject: object)).flatMap { try? JSONDecoder().decode(Fingerprint.self, from: $0) }
         }
+        // 这几项本来就允许为空（旧版有意设为 null 时原样保留）
+        let nullable: Set<String> = ["doNotTrack", "canvasNoiseSeed", "audioNoiseSeed"]
         var replaced: [String] = []
-        for key in merged.keys.sorted() {
-            guard let value = legacy[key], !(value is NSNull) else { replaced.append(key); continue }
+        for key in Set(merged.keys).union(nullable).sorted() {
+            guard let value = legacy[key] else { if !nullable.contains(key) { replaced.append(key) }; continue }
+            if value is NSNull {
+                if nullable.contains(key) { merged[key] = NSNull() } else { replaced.append(key) }
+                continue
+            }
             var candidate = merged
             if key == "mediaDevices", let base = merged[key] as? [String: Any], let given = value as? [String: Any] {
                 candidate[key] = base.merging(given.filter { !($0.value is NSNull) }) { _, new in new }
@@ -316,8 +331,9 @@ public enum LegacyImporter {
         let staging = profilesDirectory.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         let source = scan.sourceDirectory.appendingPathComponent("profiles", isDirectory: true)
+        // 只暂存这次会新写入的浏览器；新库里已有的 id 一律不暂存、不碰它们的数据目录
         var ids = scan.browsersToImport.map(\.id).filter { !scan.browsersWithoutProfile.contains($0) }
-        if options.importOrphans { ids += scan.orphanProfileIDs }
+        if options.importOrphans { ids += scan.importableOrphans }
         let names = Dictionary(uniqueKeysWithValues: scan.browsers.map { ($0.id, $0.name) })
         var staged = Set<String>()
         do {
@@ -364,10 +380,14 @@ public enum LegacyImporter {
 
     /// 数据库写入成功后，把暂存目录里的数据目录挪到正式位置（同一卷上的重命名）。
     /// 挪动失败的保留在暂存目录里（不删除），下次启动时 `recoverInterruptedImports` 会再试。
-    static func commitStagedProfiles(staging: URL, ids: Set<String>, profilesDirectory: URL, now: Date = Date()) -> CommitResult {
+    /// - Parameter inserted: 这次实际写入数据库的 id；暂存里其余的（写库时被跳过）直接丢弃暂存副本，不碰正式目录。
+    static func commitStagedProfiles(staging: URL, ids: Set<String>, inserted: Set<String>, profilesDirectory: URL, now: Date = Date()) -> CommitResult {
         let fm = FileManager.default
         var result = CommitResult()
-        for id in ids.sorted() {
+        for id in ids.subtracting(inserted) {
+            try? fm.removeItem(at: staging.appendingPathComponent(id, isDirectory: true))
+        }
+        for id in ids.intersection(inserted).sorted() {
             let from = staging.appendingPathComponent(id, isDirectory: true)
             let to = profilesDirectory.appendingPathComponent(id, isDirectory: true)
             do {
@@ -388,7 +408,9 @@ public enum LegacyImporter {
 
     /// 应用启动时接续被中断的导入（写库后、挪目录前退出或崩溃）：
     /// 记录已入库而正式目录不存在的，挪到位；记录没入库的（写库前中断）删除暂存副本（旧目录里还有原件）。
-    static func recoverInterruptedImports(profilesDirectory: URL, knownIDs: Set<String>) -> [String] {
+    /// - Parameter knownIDs: 必须来自一次成功的数据库查询；查询失败时不要调用（否则会把已入库的暂存当成未入库删掉）。
+    /// - Parameter now: 用于命名保留下来的副本。
+    static func recoverInterruptedImports(profilesDirectory: URL, knownIDs: Set<String>, now: Date = Date()) -> [String] {
         let fm = FileManager.default
         var messages: [String] = []
         let stagings = ((try? fm.contentsOfDirectory(atPath: profilesDirectory.path)) ?? []).filter { $0.hasPrefix(".import-") }
@@ -399,7 +421,13 @@ public enum LegacyImporter {
                 let to = profilesDirectory.appendingPathComponent(id, isDirectory: true)
                 if knownIDs.contains(id), !fm.fileExists(atPath: to.path) {
                     if (try? fm.moveItem(at: from, to: to)) != nil { messages.append("已接续上次中断的导入：\(id)") }
-                } else if !knownIDs.contains(id) {
+                } else if knownIDs.contains(id) {
+                    // 正式目录已存在（例如重启前已经启动过这个浏览器）：不覆盖，把导入的副本改名保留，提示用户手动处理
+                    let keep = profilesDirectory.appendingPathComponent(".unmerged-\(id)-\(Int(now.timeIntervalSince1970))", isDirectory: true)
+                    if (try? fm.moveItem(at: from, to: keep)) != nil {
+                        messages.append("浏览器 \(id) 的导入数据未合并（正式目录已存在），已保留在 \(keep.path)")
+                    }
+                } else {
                     try? fm.removeItem(at: from)
                     messages.append("已清理上次中断的导入留下的暂存数据：\(id)")
                 }
@@ -506,6 +534,7 @@ extension BrowserRepository {
                     proxy: browser.proxy, disableCors: browser.disableCors, createdAt: browser.createdAt
                 )
                 report.importedBrowsers += 1
+                report.insertedIDs.insert(browser.id)
             }
 
             for id in scan.orphanProfileIDs {
@@ -517,6 +546,7 @@ extension BrowserRepository {
                     fingerprint: fingerprint, os: .macOS, proxy: nil, disableCors: false, createdAt: now()
                 )
                 report.importedOrphans += 1
+                report.insertedIDs.insert(id)
             }
 
             try db.run(

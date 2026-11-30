@@ -139,14 +139,14 @@ struct LegacyImportSheet: View {
                     Stat(value: "\(scan.logCount)", label: "日志（不导入）")
                 }
             }
-            if !scan.orphanProfileIDs.isEmpty {
+            if !scan.importableOrphans.isEmpty {
                 HStack(spacing: 10) {
                     Text("孤立数据目录").foregroundStyle(.secondary)
                     SegmentedChoice(selection: $options.importOrphans, options: [
                         SegmentOption(value: false, title: "跳过"),
                         SegmentOption(value: true, title: "导入为未命名浏览器"),
                     ])
-                    Text("发现 \(scan.orphanProfileIDs.count) 个没有记录的数据目录")
+                    Text("发现 \(scan.importableOrphans.count) 个没有记录的数据目录")
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
             }
@@ -253,7 +253,7 @@ struct LegacyImportSheet: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!scan.runningLegacyProfiles.isEmpty
-                    || (scan.browsersToImport.isEmpty && !(options.importOrphans && !scan.orphanProfileIDs.isEmpty) && scan.savedProxies.isEmpty))
+                    || (scan.browsersToImport.isEmpty && !(options.importOrphans && !scan.importableOrphans.isEmpty) && scan.savedProxies.isEmpty))
         case .running:
             Spacer()
             Text("导入过程中请不要退出应用").font(.system(size: 11.5)).foregroundStyle(.secondary)

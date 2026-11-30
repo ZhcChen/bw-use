@@ -85,7 +85,7 @@ import Testing
         let options = LegacyImportOptions(importOrphans: orphans)
         let staged = try LegacyImporter.stageProfiles(scan: scan, options: options, profilesDirectory: paths.profilesDirectory) { _ in }
         var report = try repo.importLegacy(scan, options: options, chromeVersion: "142.0.0.0")
-        report.clonedProfiles = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: paths.profilesDirectory).moved
+        report.clonedProfiles = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, inserted: report.insertedIDs, profilesDirectory: paths.profilesDirectory).moved
         return report
     }
 
@@ -230,7 +230,7 @@ import Testing
         try Data("stale".utf8).write(to: stale.appendingPathComponent("marker"))
         let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
         let staged = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
-        let result = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: paths.profilesDirectory, now: Date(timeIntervalSince1970: 100))
+        let result = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, inserted: staged.ids, profilesDirectory: paths.profilesDirectory, now: Date(timeIntervalSince1970: 100))
         #expect(result.backedUp == [".replaced-b-old-100"])
         #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent(".replaced-b-old-100/marker").path))
         #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent("b-old/Default/Cookies").path))
@@ -250,6 +250,53 @@ import Testing
         let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
         #expect(scan.runningLegacyProfiles == ["b-new"])
     }
+
+    @Test func 重复导入孤立目录不覆盖正在用的数据() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try BrowserRepository.open(at: paths.databaseURL)
+        _ = try runImport(repo, orphans: true)
+        // 新版里继续使用后数据变了
+        let used = paths.profilesDirectory.appendingPathComponent("orphan-1/Default/Cookies")
+        try Data("newer".utf8).write(to: used)
+        let again = try runImport(repo, existing: Set(try repo.browsers().map(\.id)), orphans: true)
+        #expect(again.importedOrphans == 0)
+        #expect(try String(contentsOf: used, encoding: .utf8) == "newer")
+        let backups = try FileManager.default.contentsOfDirectory(atPath: paths.profilesDirectory.path).filter { $0.hasPrefix(".replaced-") }
+        #expect(backups.isEmpty)
+    }
+
+    @Test func 正式目录已存在时导入副本改名保留不覆盖() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try BrowserRepository.open(at: paths.databaseURL)
+        let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
+        _ = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
+        _ = try repo.importLegacy(scan, options: .init(), chromeVersion: "142.0.0.0")
+        // 中断后、重启前用户已经启动过 b-old（建了空目录）
+        let live = paths.profilesDirectory.appendingPathComponent("b-old")
+        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
+        let messages = LegacyImporter.recoverInterruptedImports(profilesDirectory: paths.profilesDirectory, knownIDs: Set(try repo.browsers().map(\.id)), now: Date(timeIntervalSince1970: 7))
+        #expect(messages.contains { $0.contains("未合并") })
+        #expect(FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent(".unmerged-b-old-7/Default/Cookies").path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: live.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: paths.profilesDirectory.path).filter { $0.hasPrefix(".import-") }.isEmpty)
+    }
+
+    @Test func 写库时被跳过的暂存不挪到正式位置() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scan = try LegacyImporter.scan(legacyDirectory: legacy, currentPaths: paths, existingBrowserIDs: [])
+        let staged = try LegacyImporter.stageProfiles(scan: scan, options: .init(), profilesDirectory: paths.profilesDirectory) { _ in }
+        let result = LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, inserted: ["b-old"], profilesDirectory: paths.profilesDirectory)
+        #expect(result.moved == 1)
+        #expect(!FileManager.default.fileExists(atPath: paths.profilesDirectory.appendingPathComponent("b-new").path))
+        #expect(!FileManager.default.fileExists(atPath: staged.staging.path))
+    }
+
+    @Test func 同一数据目录只能被一个实例使用() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try DataDirectoryLock.acquire(paths.dataDirectory)
+        #expect(throws: DataDirectoryLock.Busy.self) { try DataDirectoryLock.acquire(paths.dataDirectory) }
+        _ = first
+    }
 }
 
 @Suite struct LegacyFieldParsingTests {
@@ -267,6 +314,13 @@ import Testing
         #expect(replaced.contains("maxTouchPoints"))
         #expect(!replaced.contains("userAgent"))
         #expect(LegacyImporter.decodeLegacyFingerprint("{bad").fingerprint == nil)
+        // 可空字段：旧版为 null 时保留为空，不当作缺失
+        #expect(f.doNotTrack == nil)
+        #expect(!replaced.contains("doNotTrack"))
+        let withDNT = json.replacingOccurrences(of: #""doNotTrack":null"#, with: #""doNotTrack":"1""#).replacingOccurrences(of: #""canvasNoiseSeed":42"#, with: #""canvasNoiseSeed":null"#)
+        let g = try #require(LegacyImporter.decodeLegacyFingerprint(withDNT).fingerprint)
+        #expect(g.doNotTrack == "1")
+        #expect(g.canvasNoiseSeed == nil)
     }
 
     @Test func 语言规整() {

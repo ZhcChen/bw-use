@@ -68,7 +68,7 @@ public enum ChromeProcessMatcher {
 
     /// 浏览器 id → 主进程 pid。只认 `profilesDirectory` 下一层的目录，别的 Chrome（用户自己的、其他版本的 bw-use）不管。
     public static func mainProcesses(in processes: [ProcessSnapshot], profilesDirectory: URL) -> [String: pid_t] {
-        let root = profilesDirectory.standardizedFileURL.path
+        let root = profilesDirectory.standardizedFileURL.resolvingSymlinksInPath().path
         var result: [String: pid_t] = [:]
         for process in processes {
             guard !process.arguments.contains(where: { $0.hasPrefix("--type=") }),
@@ -82,15 +82,17 @@ public enum ChromeProcessMatcher {
 
     /// 某个浏览器相关的全部进程（主进程 + 子进程），用于强制结束。
     public static func allProcesses(of browserID: String, in processes: [ProcessSnapshot], profilesDirectory: URL) -> [pid_t] {
-        let root = profilesDirectory.standardizedFileURL.path
+        let root = profilesDirectory.standardizedFileURL.resolvingSymlinksInPath().path
         return processes.filter { self.browserID(in: $0.arguments, profilesRoot: root) == browserID }.map(\.pid)
     }
 
     static func browserID(in arguments: [String], profilesRoot: String) -> String? {
         guard let flag = arguments.first(where: { $0.hasPrefix(userDataDirFlag) }) else { return nil }
-        let dir = URL(fileURLWithPath: String(flag.dropFirst(userDataDirFlag.count))).standardizedFileURL
-        guard dir.deletingLastPathComponent().path == profilesRoot else { return nil }
-        let id = dir.lastPathComponent
+        let raw = URL(fileURLWithPath: String(flag.dropFirst(userDataDirFlag.count))).standardizedFileURL
+        // 比较父目录的真实路径（解析符号链接），目录本身可能尚未创建
+        let parent = raw.deletingLastPathComponent()
+        guard parent.path == profilesRoot || parent.resolvingSymlinksInPath().path == profilesRoot else { return nil }
+        let id = raw.lastPathComponent
         return id.isEmpty || id.hasPrefix(".") ? nil : id
     }
 }

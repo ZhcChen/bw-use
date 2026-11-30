@@ -30,6 +30,8 @@ public final class BrowserLibraryModel: ObservableObject {
     public let startupError: String?
     private let repository: BrowserRepository?
     public let log: AppLog
+    /// 持有期间其他实例不能打开同一个数据目录。
+    private var dataLock: DataDirectoryLock?
     public private(set) var runtime: BrowserRuntime?
 
     public init(paths: AppPaths, chrome: ChromeInstallation = .resolve()) {
@@ -39,6 +41,7 @@ public final class BrowserLibraryModel: ObservableObject {
             // 先确认没有越界到另一个版本（正式版 / 开发版）的数据，再创建目录
             try paths.validate()
             try paths.ensureDirectories()
+            dataLock = try DataDirectoryLock.acquire(paths.dataDirectory)
             repository = try BrowserRepository.open(at: paths.databaseURL)
             startupError = nil
         } catch {
@@ -47,9 +50,13 @@ public final class BrowserLibraryModel: ObservableObject {
         }
         reload()
         if repository != nil {
-            // 接续上次被中断的导入（写库后、挪目录前退出）
-            for message in LegacyImporter.recoverInterruptedImports(profilesDirectory: paths.profilesDirectory, knownIDs: Set(browsers.map(\.id))) {
-                log.write(.warn, "import", message)
+            // 接续上次被中断的导入（写库后、挪目录前退出）。已入库的 id 必须来自一次成功的查询，查询失败就不处理
+            if let known = try? repository?.browsers().map(\.id) {
+                let messages = LegacyImporter.recoverInterruptedImports(profilesDirectory: paths.profilesDirectory, knownIDs: Set(known))
+                messages.forEach { log.write(.warn, "import", $0) }
+                if messages.contains(where: { $0.contains("未合并") }) {
+                    errorMessage = messages.filter { $0.contains("未合并") }.joined(separator: "\n")
+                }
             }
             let runtime = BrowserRuntime(paths: paths, chrome: chrome, log: log)
             runtime.onChange = { [weak self] in self?.syncRunStates() }
@@ -428,6 +435,14 @@ public final class BrowserLibraryModel: ObservableObject {
     ) async throws -> LegacyImportReport {
         let repository = try requireRepository()
         let profiles = paths.profilesDirectory
+        // 点「开始导入」时再确认一次旧版浏览器没有在运行（扫描之后可能又被打开）
+        let legacyProfiles = scan.sourceDirectory.appendingPathComponent("profiles", isDirectory: true)
+        let running = await Task.detached {
+            ChromeProcessMatcher.mainProcesses(in: ProcessInspector.snapshot(), profilesDirectory: legacyProfiles)
+        }.value
+        guard running.isEmpty else {
+            throw LegacyImportError.legacyBrowsersRunning(running.count)
+        }
         let staged = try await Task.detached(priority: .userInitiated) {
             try LegacyImporter.stageProfiles(scan: scan, options: options, profilesDirectory: profiles) { value in
                 Task { @MainActor in progress(value) }
@@ -444,7 +459,7 @@ public final class BrowserLibraryModel: ObservableObject {
         progress(LegacyImportProgress(step: .finishing, done: 0, total: 1, current: ""))
         var result = report
         let commit = await Task.detached {
-            LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, profilesDirectory: profiles)
+            LegacyImporter.commitStagedProfiles(staging: staged.staging, ids: staged.ids, inserted: report.insertedIDs, profilesDirectory: profiles)
         }.value
         result.clonedProfiles = commit.moved
         if !commit.failed.isEmpty {
