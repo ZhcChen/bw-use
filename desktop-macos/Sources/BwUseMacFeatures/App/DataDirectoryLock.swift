@@ -21,7 +21,7 @@ public final class DataDirectoryLock {
     }
 
     public static func acquire(_ directory: URL) throws -> DataDirectoryLock {
-        let key = directory.standardizedFileURL.path
+        let key = directory.standardizedFileURL.resolvingSymlinksInPath().path
         registry.lock()
         defer { registry.unlock() }
         if let existing = held[key] { return existing }

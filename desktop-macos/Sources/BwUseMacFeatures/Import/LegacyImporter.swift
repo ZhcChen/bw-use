@@ -429,12 +429,20 @@ public enum LegacyImporter {
                 let from = staging.appendingPathComponent(id, isDirectory: true)
                 let to = profilesDirectory.appendingPathComponent(id, isDirectory: true)
                 if knownIDs.contains(id), !fm.fileExists(atPath: to.path) {
-                    if (try? fm.moveItem(at: from, to: to)) != nil { messages.append("已接续上次中断的导入：\(id)") }
+                    do {
+                        try fm.moveItem(at: from, to: to)
+                        messages.append("已接续上次中断的导入：\(id)")
+                    } catch {
+                        messages.append("接续导入失败（\(id)）：\(error.localizedDescription)，数据仍在 \(from.path)")
+                    }
                 } else if knownIDs.contains(id) {
                     // 正式目录已存在（例如重启前已经启动过这个浏览器）：不覆盖，把导入的副本改名保留，提示用户手动处理
                     let keep = profilesDirectory.appendingPathComponent(".unmerged-\(id)-\(Int(now.timeIntervalSince1970))", isDirectory: true)
-                    if (try? fm.moveItem(at: from, to: keep)) != nil {
+                    do {
+                        try fm.moveItem(at: from, to: keep)
                         messages.append("浏览器 \(id) 的导入数据未合并（正式目录已存在），已保留在 \(keep.path)")
+                    } catch {
+                        messages.append("浏览器 \(id) 的导入数据未合并，改名失败：\(error.localizedDescription)，数据仍在 \(from.path)")
                     }
                 } else {
                     try? fm.removeItem(at: from)

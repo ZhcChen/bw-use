@@ -34,6 +34,17 @@ public final class BrowserLibraryModel: ObservableObject {
     private var dataLock: DataDirectoryLock?
     public private(set) var runtime: BrowserRuntime?
 
+    private static var instances: [String: BrowserLibraryModel] = [:]
+
+    /// 进程内按数据目录复用的模型。
+    public static func shared(for paths: AppPaths) -> BrowserLibraryModel {
+        let key = paths.dataDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+        if let existing = instances[key] { return existing }
+        let model = BrowserLibraryModel(paths: paths)
+        instances[key] = model
+        return model
+    }
+
     public init(paths: AppPaths, chrome: ChromeInstallation = .resolve()) {
         self.paths = paths
         log = AppLog(directory: paths.logsDirectory)
