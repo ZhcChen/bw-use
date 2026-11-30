@@ -19,6 +19,8 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
 | --- | --- | --- | --- |
 | `desktop-macos/` | macOS 客户端 | Swift + SwiftUI，最低 macOS 13 | 优先开发 |
 | `desktop-windows/` | Windows 客户端 | C# + WPF，最低 Windows 10 | 占位，**暂缓**：用户通知开工前不做任何开发与设计 |
+| `ui/` | 界面设计稿 | 纯 HTML/CSS/原生 JS，`file://` 直接打开 | 进行中 |
+| `brand/` | 品牌素材（logo、应用图标源文件与导出脚本），各客户端共用 | SVG + Swift 脚本（只依赖 AppKit） | 进行中 |
 | `api/` | 云端接口服务 | TypeScript，部署在 Cloudflare Workers，数据存 Cloudflare D1 | 占位 |
 | `admin/` | 管理后台 | 沿用 `~/code/keel` 的默认后台模板（workbench 主题：React + antd + `@keel/admin-ui`） | 占位 |
 | `archive/bs-legacy/` | 旧版 B/S 实现（归档） | Bun + 原生 HTML/JS | 只读参考 |
@@ -26,7 +28,13 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
 ### 模块约定
 
 - **desktop-macos**：纯原生实现，不内嵌网页、不依赖本地 Node/Bun 服务。最低部署目标 macOS 13，不使用更高版本才有的 API（确需使用时用 `if #available` 兜底）。
-- **desktop-windows**：纯原生 WPF 实现，最低 Windows 10。用户通知开工前只保留 `.gitkeep`，其他模块的设计也不必为 Windows 预留。
+  - 工程形式：本地 SwiftPM 包 `desktop-macos/Package.swift`（库 `BwUseMacFeatures` + 测试 `BwUseMacFeaturesTests`，Swift 6 语言模式、Swift Testing）放全部界面与业务代码；手写的 `BwUseMac.xcodeproj` 只有 App target「BwUse」，`App/` 目录只放 `@main` 入口、`Info.plist`、entitlements、`Assets.xcassets`。`App/` 是文件夹同步组，新增文件不用改 pbxproj；一般不需要改 pbxproj，确需修改时手工改并用 `plutil -lint` 校验。
+  - 新代码按功能分目录放在 `Sources/BwUseMacFeatures/<功能>/`，纯逻辑与界面分开，纯逻辑必须有单元测试。
+  - 命令（仓库根目录）：`make desktop-macos.test`（swift test）、`make desktop-macos.build`（Debug）、`make desktop-macos.run [BW_USE_DATA_DIR=<临时目录>]`、`make desktop-macos.build.release`（Release 通用二进制）。产物在 `.artifacts/desktop-macos/`。
+  - 不开 App Sandbox，目前 ad-hoc 签名；Developer ID 签名与公证在发布前另行处理。
+- **ui**：客户端界面以本模块的设计稿为准，先改设计稿、确认后再在客户端实现。设计稿不引入框架、不加构建步骤、不访问网络；颜色、间距等改动只改 `styles.css` 里的设计令牌；示例数据只用虚构内容。信息架构参考 RoxyBrowser，但视觉与品牌保持原创。验收用 Playwright 无头 Chromium 截图，截图放临时目录、用完删除。
+- **brand**：logo 与应用图标只在这里改，源文件是 SVG；各客户端的图标由 `make brand.export.<平台>` 生成后随客户端提交，客户端不自行绘制或修改图标。模块细则见 `brand/AGENTS.md`。
+- **desktop-windows**：纯原生 WPF 实现，最低 Windows 10。用户通知开工前只保留 `.gitkeep`，其他模块的设计也不必为 Windows 预留（品牌素材除外：由 `brand/` 统一提供，Windows 图标在开工时导出）。
 - **api**：只面向 Cloudflare Workers 运行时编写，不使用 Node 专有 API；持久化用 D1，表结构变更走 D1 迁移文件，不手改线上库。密钥用 Wrangler secrets，本地用 `.dev.vars`（不进版本库）。
 - **admin**：从 keel 模板取后台前端，接口改为对接本仓库 `api`（keel 自带的 Go 后端不搬过来）。工具链跟随 keel 模板（Vite + npm），不强行改成 Bun。
 - **后台账号与 RBAC**：参考 keel 的设计在 `api`（Workers + D1）里用 TypeScript 重新实现，不另起一套思路。参考位置：
@@ -46,21 +54,35 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
 ## 标识与域名
 
 - 主域名：`bw-use.nsngc.org`（`nsngc.org` 托管在 Cloudflare，可通过 ego-browser 中已登录的 Cloudflare 控制台操作）。`api`、`admin` 的具体路由在开始开发对应模块时确定。
-- 包名统一用主域名的反向域：`org.nsngc.bw-use`（macOS Bundle ID 即此值，发布后不得修改）。需要不含连字符的场合（如 Swift 模块名、C# 命名空间）写作 `BwUse`。
+- 包名统一用主域名的反向域：`org.nsngc.bw-use`（macOS Release 的 Bundle ID 即此值，发布后不得修改；Debug 用 `org.nsngc.bw-use.dev`，显示名 `bw-use Dev`，数据目录与正式版自然分开）。需要不含连字符的场合（如 Swift 模块名、C# 命名空间）写作 `BwUse`。
 
 ## 数据存放与旧数据导入
 
 - macOS 客户端不开 App Sandbox，用 Developer ID 签名分发。数据位置：
   - 主数据（数据库、浏览器 profile）：`~/Library/Application Support/org.nsngc.bw-use/`；
   - 可重建的缓存：`~/Library/Caches/org.nsngc.bw-use/`；
-  - 日志：`~/Library/Logs/bw-use/`；
+  - 日志：`~/Library/Logs/bw-use/`（Debug 为 `bw-use-dev/`）；
   - 偏好设置：`UserDefaults`（`~/Library/Preferences/org.nsngc.bw-use.plist`）。
-- 客户端必须支持用环境变量 `BW_USE_DATA_DIR`（或等价启动参数）覆盖主数据目录，测试一律指向临时目录。
+- 客户端支持用环境变量 `BW_USE_DATA_DIR` 覆盖数据目录（主数据、缓存、日志都放到该目录下，解析逻辑在 `AppPaths`），测试一律指向临时目录。手动启动应用验收后，同时清理系统为 Debug 版生成的 `~/Library/Preferences/org.nsngc.bw-use.dev.plist` 与 `~/Library/Saved Application State/org.nsngc.bw-use.dev.savedState`。
 - 旧版数据（仓库根目录 `data/`）通过客户端的“从旧版导入”一次性转入新目录，客户端不长期读取旧目录：
-  - 只读复制旧库后转换浏览器、分组、代理库；代理密码转存钥匙串，新库不存明文；日志默认不导入。
+  - 只读复制旧库后转换浏览器、分组、代理库；代理密码随其他字段写入新库；日志默认不导入。
   - profile 用 APFS 克隆（`clonefile`）复制，不移动、不改动旧目录；旧数据是否删除由用户决定。
   - 库里没有记录的 profile 目录列出来由用户选择跳过或导入。
   - 指纹扩展、自定义图标 `.app` 等与路径相关的产物在新位置重新生成。
+  - 实现位于 `desktop-macos/Sources/BwUseMacFeatures/Import/`：先把数据目录克隆到 `profiles/.import-<uuid>/` 暂存，数据库一个事务写完后再挪到正式位置，任何一步失败新库不变；同 id 的浏览器跳过，可重复导入。
+  - 入口：菜单「文件 › 从旧版导入…」与列表为空时的引导按钮。
+  - 真实数据演练（只读、导入到 `/tmp` 临时目录、结束后自动删除）：`BW_USE_IMPORT_REHEARSAL=<旧版 data 目录> swift test --package-path desktop-macos --filter LegacyImportRehearsal`。
+- 不使用钥匙串：代理密码等与其他字段一起存在应用数据目录内的数据库里（正式版、开发版各自一份）。
+
+## 正式版与开发版隔离（必须遵守）
+
+- macOS 客户端的正式版（Release，`org.nsngc.bw-use`，显示名 `bw-use`）与开发版（Debug，`org.nsngc.bw-use.dev`，显示名 `bw-use Dev`）可同时安装、同时运行，二者的数据必须完全隔离，开发调试不得读写正式版的任何数据。
+- 身份由 `AppIdentity`（`desktop-macos/Sources/BwUseMacFeatures/App/AppIdentity.swift`）按 Bundle ID 决定；只有 Bundle ID 恰好是 `org.nsngc.bw-use` 才是正式版，读不到或其他值一律按开发版处理。
+- 文件类数据（数据库、浏览器 profile、缓存、日志）只能经 `AppPaths` 取路径；`AppPaths.validate` 会拒绝落在另一个版本缺省目录里的位置（包括经 `BW_USE_DATA_DIR` 指过去），新增数据位置必须纳入这个校验。
+- 偏好设置（`UserDefaults`）、窗口状态由系统按 Bundle ID 自动分开，不得改用共享域（`UserDefaults(suiteName:)`、App Group）。
+- 其他系统级标识一律从 `AppIdentity` 派生，不得在代码里写死 `org.nsngc.bw-use`：给浏览器生成的辅助 App、Dock 图标、通知、临时目录名、LaunchAgent 等用 `scoped(_:)`。
+- 本地监听端口（如代理转发）一律由系统分配空闲端口，不用固定端口，避免两个版本同时运行时冲突。
+- 开发版在状态栏显示「开发版」标识；开发与验收只运行开发版，正式版只在发布验收时使用独立的临时数据目录运行。
 
 ## 数据安全（必须遵守）
 
@@ -73,7 +95,7 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
 ## 开发流程
 
 - 不在 `main` 上直接开发；从 `main` 切 `refactor/<主题>`、`feat/<主题>`、`fix/<主题>` 分支。
-- 提交说明格式：`<类型>(<模块>): <中文说明>`，类型取 `feat`、`fix`、`refactor`、`docs`、`test`、`chore`；模块取 `macos`、`windows`、`api`、`admin`、`repo`。示例：`feat(macos): 新增浏览器列表页`。
+- 提交说明格式：`<类型>(<模块>): <中文说明>`，类型取 `feat`、`fix`、`refactor`、`docs`、`test`、`chore`；模块取 `macos`、`windows`、`api`、`admin`、`brand`、`repo`。示例：`feat(macos): 新增浏览器列表页`。
 - 一次提交只改一个模块；跨模块的接口变更先改 `api`，再改调用方。
 - 提交前在改动所在模块跑通该模块的构建与测试。
 

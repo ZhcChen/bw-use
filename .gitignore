@@ -38,3 +38,6 @@ bin/
 obj/
 *.user
 .vs/
+
+# 构建产物（Makefile 目标输出）
+/.artifacts/
