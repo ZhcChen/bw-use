@@ -35,7 +35,7 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
   - 启动浏览器（`Chrome/`）：用本机 Google Chrome，每个浏览器 `--user-data-dir=<数据目录>/profiles/<id>`、`--use-mock-keychain`；运行状态以进程列表为准（主进程参数带该目录且无 `--type=`）；带认证的代理由应用内本地转发（`Proxies/ProxyBridge.swift`）；退出应用时先关闭全部浏览器。
   - 指纹注入（`Chrome/FingerprintInjector.swift`、`FingerprintScript.swift`）：Chrome 带 `--remote-debugging-pipe`（不开端口）与 `--no-startup-window` 启动，先经管道开启自动附加（新目标暂停），UA 与 Client Hints、语言、时区、CPU 用 CDP Emulation，其余属性用 `Page.addScriptToEvaluateOnNewDocument` 注入（需先 `Page.enable`）；网页标签先以 `about:blank` 打开、注入完成后再跳转；标签页由应用记录在 `<profile>/bw-use-tabs.json`，下次启动恢复（不用 Chrome 自带的恢复，它会在注入前加载页面）。不调用 `Runtime.enable`。
   - 出口检测（`Proxies/ProxyChecker.swift`）：经与浏览器相同的代理链路（带认证时走本地转发）访问 `https://ipinfo.io/json`；配了代理或开了「跟随代理 IP」的浏览器启动前检测，代理不通则不启动；跟随时按出口改写语言（`LocaleGuess`）与时区。单元测试替换 `exitChecker`，不访问外网。
-  - 测试用假 Chrome：环境变量 `BW_USE_CHROME_EXECUTABLE` 指定可执行文件；真实 Chrome 集成测试默认跳过，手动执行 `BW_USE_REAL_CHROME_TEST=1 swift test --package-path desktop-macos --filter "RealChrome|FingerprintInjection"`（无头、临时数据目录，含逐项指纹核对）；有界面检查 `BW_USE_REAL_CHROME_GUI_TEST=1 … --filter RealChromeGUI` 会弹出 Chrome 窗口，只在 agent-desktop 沙盒里运行（见「桌面应用的操作、调试与验收」）。
+  - 测试用假 Chrome：环境变量 `BW_USE_CHROME_EXECUTABLE` 指定可执行文件；真实 Chrome 集成测试默认跳过，手动执行 `BW_USE_REAL_CHROME_TEST=1 swift test --package-path desktop-macos --filter "RealChrome|FingerprintInjection"`（无头、临时数据目录，含逐项指纹核对）；有界面检查 `BW_USE_REAL_CHROME_GUI_TEST=1 … --filter RealChromeGUI` 会弹出 Chrome 窗口，运行前先征得用户同意（见「桌面应用的操作、调试与验收」）。
   - 开发验收不得启动导入进来的真实浏览器（profile），一律用临时数据目录里新建的浏览器。
 - **ui**：客户端界面以本模块的设计稿为准，先改设计稿、确认后再在客户端实现。设计稿不引入框架、不加构建步骤、不访问网络；颜色、间距等改动只改 `styles.css` 里的设计令牌；示例数据只用虚构内容。信息架构参考 RoxyBrowser，但视觉与品牌保持原创。验收用 Playwright 无头 Chromium 截图，截图放临时目录、用完删除。
 - **brand**：logo 与应用图标只在这里改，源文件是 SVG；各客户端的图标由 `make brand.export.<平台>` 生成后随客户端提交，客户端不自行绘制或修改图标。模块细则见 `brand/AGENTS.md`。
@@ -94,8 +94,8 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
 - 用户在本机同时工作：AI 对桌面应用（bw-use 客户端、Chrome、系统面板等）的操作、调试、开发验收，一律通过 `agent-desktop`（`agent-desktop skills get desktop` 查看用法）进行，不得占用用户前台。
 - 默认用 agent-desktop 的无头语义操作（snapshot / find / click / type / set-value 等），不抢焦点、不移动鼠标、不模拟按键；需要 `--headed`（物理点击、拖拽、悬停等）时先征得用户同意。
 - 不再用 `osascript` 的 `keystroke` / `set frontmost`、`CGEvent` 模拟鼠标、`open -a` 把窗口切到前台等方式操作界面；截图用 `agent-desktop screenshot`。
-- 需要反复启动 / 重启应用、弹出真实浏览器窗口（如 `RealChromeGUI` 测试）、或做完整的界面验收时，优先在 agent-desktop 的沙盒（独立 macOS 虚拟桌面，`agent-desktop sandbox …`）里进行，不在用户桌面上启动。
-- 无法避免要在用户桌面上启动或重启应用时，先告知用户并等确认。
+- 直接在用户桌面上使用即可：启动应用用 `agent-desktop launch`（不加 `--activate`，不切到前台），退出用 `agent-desktop close-app`，重启调试、界面验收都这样做。
+- 可能抢前台的操作（`--headed` 物理输入、会让 Chrome 自己弹出并激活窗口的测试如 `RealChromeGUI`）先征得用户同意，或改用无头 Chrome；agent-desktop 的沙盒（独立 macOS 虚拟机）只是可选项。
 
 ## 数据安全（必须遵守）
 
