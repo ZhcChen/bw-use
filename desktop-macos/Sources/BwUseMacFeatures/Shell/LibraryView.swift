@@ -70,7 +70,7 @@ struct LibraryView: View {
         }
         .background(WindowTitleHider())
         .sheet(isPresented: $showsLegacyImport) {
-            LegacyImportSheet(model: model, initialDirectory: handledImportFrom ? importFrom : nil)
+            LegacyImportSheet(model: model, initialDirectory: importFrom)
         }
         .onAppear {
             if importFrom != nil, !handledImportFrom {
