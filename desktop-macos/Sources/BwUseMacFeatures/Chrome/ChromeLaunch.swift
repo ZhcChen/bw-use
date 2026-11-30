@@ -41,7 +41,6 @@ public enum ChromeArguments {
             "--password-store=basic",
             "--no-first-run",
             "--no-default-browser-check",
-            "--restore-last-session",
             "--lang=\(profile.language)",
             "--accept-lang=\(acceptLanguage(profile.language))",
             "--disable-background-timer-throttling",
@@ -63,9 +62,11 @@ public enum ChromeArguments {
             args += ["--proxy-server=\(proxyServer)", "--proxy-bypass-list=<-loopback>"]
         }
         if remoteDebuggingPipe {
-            args.append("--remote-debugging-pipe")
+            // 不自动打开窗口与恢复标签页：等指纹注入就位后，由注入器经调试管道打开窗口与上次的标签页
+            args += ["--remote-debugging-pipe", "--no-startup-window"]
+            return args
         }
-        return args + startURLs
+        return args + ["--restore-last-session"] + startURLs
     }
 
     /// 不需要本地转发时直接给 Chrome 的代理地址；需要认证的返回 nil。

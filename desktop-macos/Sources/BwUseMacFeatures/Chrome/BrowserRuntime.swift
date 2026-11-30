@@ -42,7 +42,12 @@ public final class BrowserRuntime {
     let log: AppLog
     /// 追加的 Chrome 参数（集成测试用无头模式等）。
     var extraArguments: [String] = []
+    /// 启动时打开的网址（集成测试用）；为空时恢复上次的标签页。
+    var startURLs: [String] = []
     private var bridges: [String: ProxyBridge] = [:]
+    private var injectors: [String: FingerprintInjector] = [:]
+    /// 是否经调试管道注入指纹（集成测试可关闭以对照）。
+    var injectsFingerprint = true
     private var launchStarted: [String: Date] = [:]
     private var pollTask: Task<Void, Never>?
 
@@ -166,7 +171,10 @@ public final class BrowserRuntime {
             }
         }
 
-        let arguments = ChromeArguments.make(profile: profile, userDataDirectory: userDataDir, proxyServer: proxyServer) + extraArguments
+        let arguments = ChromeArguments.make(
+            profile: profile, userDataDirectory: userDataDir, proxyServer: proxyServer,
+            remoteDebuggingPipe: injectsFingerprint, startURLs: injectsFingerprint ? [] : startURLs
+        ) + extraArguments
         let logURL = paths.logsDirectory.appendingPathComponent("chrome-\(profile.id).log")
         var environment = ProcessInfo.processInfo.environment
         environment.removeValue(forKey: AppPaths.dataDirEnvironmentKey)
@@ -174,10 +182,35 @@ public final class BrowserRuntime {
 
         let id = profile.id
         let started = Date()
-        let spawned = try ChildProcess.spawn(
-            executable: chrome.executableURL, arguments: arguments, environment: environment, logURL: logURL
-        ) { code in
-            Task { @MainActor [weak self] in self?.childExited(id: id, code: code, after: Date().timeIntervalSince(started), logURL: logURL) }
+
+        // 指纹注入：调试管道 fd 3 / 4。命令在 Chrome 启动前写入管道，首个窗口打开前已经生效
+        var descriptors: [(child: Int32, parent: Int32)] = []
+        var childEnds: [Int32] = []
+        if injectsFingerprint, let fingerprint = profile.fingerprint {
+            let fds = try CDPPipe.makePipes()
+            let pipe = CDPPipe(readFD: fds.parentRead, writeFD: fds.parentWrite)
+            let injector = FingerprintInjector(
+                pipe: pipe, profile: profile, fingerprint: fingerprint,
+                sessionFile: userDataDir.appendingPathComponent("bw-use-tabs.json"), log: log
+            )
+            injector.start(urls: startURLs)
+            injectors[id] = injector
+            descriptors = [(3, fds.childRead), (4, fds.childWrite)]
+            childEnds = [fds.childRead, fds.childWrite]
+        }
+        defer { childEnds.forEach { close($0) } }
+
+        let spawned: ChildProcess.Spawned
+        do {
+            spawned = try ChildProcess.spawn(
+                executable: chrome.executableURL, arguments: arguments, environment: environment, logURL: logURL,
+                extraDescriptors: descriptors
+            ) { code in
+                Task { @MainActor [weak self] in self?.childExited(id: id, code: code, after: Date().timeIntervalSince(started), logURL: logURL) }
+            }
+        } catch {
+            injectors.removeValue(forKey: id)?.pipe.close()
+            throw error
         }
         log.write(.info, "launch", "已启动「\(profile.name)」", "id=\(id) pid=\(spawned.pid) proxy=\(profile.proxy.map { "\($0.scheme.rawValue)://\($0.endpoint)" } ?? "直连")")
     }
@@ -255,6 +288,7 @@ public final class BrowserRuntime {
 
     private func stopBridge(_ id: String) {
         bridges.removeValue(forKey: id)?.stop()
+        injectors.removeValue(forKey: id)?.pipe.close()
     }
 }
 
