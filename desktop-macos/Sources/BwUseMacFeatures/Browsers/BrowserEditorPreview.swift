@@ -6,6 +6,8 @@ struct BrowserEditorPreview: View {
     let language: String
     let fingerprint: Fingerprint
     let proxy: ProxyConfig?
+    var followLanguage = false
+    var followTimezone = false
     let onRandomize: () -> Void
 
     var body: some View {
@@ -87,8 +89,8 @@ struct BrowserEditorPreview: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
                 row("系统", "\(os.label) · \(fingerprint.platform)")
                 row("User-Agent", fingerprint.userAgent, monospaced: true)
-                row("语言", language)
-                row("时区", "\(fingerprint.timezone) · \(FingerprintSummary.utcLabel(offsetMinutes: fingerprint.timezoneOffset))")
+                row("语言", followLanguage ? "跟随代理 IP" : language)
+                row("时区", followTimezone ? "跟随代理 IP" : "\(fingerprint.timezone) · \(FingerprintSummary.utcLabel(offsetMinutes: fingerprint.timezoneOffset))")
                 row("分辨率", "\(fingerprint.resolution) · \(FingerprintSummary.pixelRatioLabel(fingerprint.devicePixelRatio))")
                 row("WebRTC", fingerprint.webrtcPolicy.label)
                 row("Canvas", fingerprint.canvasNoiseSeed == nil ? "真实" : "随机噪声")

@@ -78,7 +78,9 @@ public final class BrowserRepository {
         try db.query(
             """
             SELECT id, serial, name, group_id, note, os, language, fingerprint, created_at, last_opened_at,
-                   disable_cors, proxy_scheme, proxy_host, proxy_port, proxy_username, proxy_password
+                   disable_cors, proxy_scheme, proxy_host, proxy_port, proxy_username, proxy_password,
+                   follow_proxy_language, follow_proxy_timezone,
+                   exit_ip, exit_country, exit_region, exit_city, exit_timezone, exit_latency_ms, exit_checked_at, exit_error
             FROM browsers ORDER BY created_at DESC, serial DESC
             """
         ) {
@@ -93,9 +95,50 @@ public final class BrowserRepository {
                 fingerprint: $0.optionalText(7).flatMap(Self.decodeFingerprint),
                 proxy: Self.proxy(scheme: $0.optionalText(11), host: $0.optionalText(12), port: $0.isNull(13) ? nil : Int($0.integer(13)), username: $0.text(14), password: $0.text(15)),
                 disableCors: $0.integer(10) != 0,
+                followProxyLanguage: $0.integer(16) != 0,
+                followProxyTimezone: $0.integer(17) != 0,
+                exit: Self.exitStatus($0),
                 createdAt: Date(timeIntervalSince1970: $0.real(8)),
                 lastOpenedAt: $0.optionalReal(9).map(Date.init(timeIntervalSince1970:))
             )
+        }
+    }
+
+    /// 列 18–25：exit_ip … exit_error。
+    static func exitStatus(_ row: SQLiteRow) -> ExitStatus? {
+        guard let checked = row.optionalReal(24).map(Date.init(timeIntervalSince1970:)) else { return nil }
+        if let error = row.optionalText(25) { return .failed(message: error, at: checked) }
+        guard let ip = row.optionalText(18) else { return nil }
+        return .ok(ExitCheck(
+            ip: ip, countryCode: row.optionalText(19) ?? "", region: row.optionalText(20) ?? "", city: row.optionalText(21) ?? "",
+            timezone: row.optionalText(22) ?? "", latencyMs: row.isNull(23) ? 0 : Int(row.integer(23)), checkedAt: checked
+        ))
+    }
+
+    /// 保存出口检测结果（成功或失败）。
+    public func recordExit(id: String, _ status: ExitStatus) throws {
+        let values: [SQLValue]
+        switch status {
+        case .ok(let check):
+            values = [.text(check.ip), .text(check.countryCode), .text(check.region), .text(check.city), .text(check.timezone),
+                      .integer(Int64(check.latencyMs)), .real(check.checkedAt.timeIntervalSince1970), .null]
+        case .failed(let message, let at):
+            values = [.null, .null, .null, .null, .null, .null, .real(at.timeIntervalSince1970), .text(message)]
+        }
+        try db.run(
+            """
+            UPDATE browsers SET exit_ip = ?, exit_country = ?, exit_region = ?, exit_city = ?, exit_timezone = ?,
+                                exit_latency_ms = ?, exit_checked_at = ?, exit_error = ? WHERE id = ?
+            """,
+            values + [.text(id)]
+        )
+    }
+
+    /// 跟随出口 IP：只改语言、时区（及时区偏移），不动其他配置。
+    public func applyFollow(id: String, language: String?, fingerprint: Fingerprint?) throws {
+        if let language { try db.run("UPDATE browsers SET language = ? WHERE id = ?", [.text(language), .text(id)]) }
+        if let fingerprint {
+            try db.run("UPDATE browsers SET fingerprint = ? WHERE id = ?", [.text(try Self.encodeFingerprint(fingerprint)), .text(id)])
         }
     }
 
@@ -124,13 +167,15 @@ public final class BrowserRepository {
                 id: makeID(), serial: serial, name: fields.name, groupID: draft.groupID, note: fields.note,
                 os: draft.os, language: fields.language, fingerprint: draft.fingerprint,
                 proxy: fields.proxy, disableCors: draft.disableCors,
+                followProxyLanguage: draft.followProxyLanguage, followProxyTimezone: draft.followProxyTimezone,
                 createdAt: now(), lastOpenedAt: nil
             )
             try db.run(
                 """
                 INSERT INTO browsers (id, serial, name, group_id, note, os, language, fingerprint, created_at,
-                                      disable_cors, proxy_scheme, proxy_host, proxy_port, proxy_username, proxy_password)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                      disable_cors, proxy_scheme, proxy_host, proxy_port, proxy_username, proxy_password,
+                                      follow_proxy_language, follow_proxy_timezone)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     .text(browser.id), .integer(Int64(serial)), .text(browser.name),
@@ -138,6 +183,7 @@ public final class BrowserRepository {
                     .text(browser.language), fields.fingerprintJSON.map(SQLValue.text) ?? .null,
                     .real(browser.createdAt.timeIntervalSince1970), .integer(draft.disableCors ? 1 : 0),
                 ] + Self.proxyColumns(fields.proxy)
+                  + [.integer(draft.followProxyLanguage ? 1 : 0), .integer(draft.followProxyTimezone ? 1 : 0)]
             )
             return browser
         }
@@ -148,19 +194,28 @@ public final class BrowserRepository {
         let fields = try Self.validatedFields(draft)
         try db.transaction {
             if let groupID = draft.groupID { try ensureGroupExists(groupID) }
+            // 代理变了，上次的出口检测就不再有效
+            let oldProxy = try db.query("SELECT proxy_scheme, proxy_host, proxy_port, proxy_username, proxy_password FROM browsers WHERE id = ?", [.text(id)]) {
+                Self.proxy(scheme: $0.optionalText(0), host: $0.optionalText(1), port: $0.isNull(2) ? nil : Int($0.integer(2)), username: $0.text(3), password: $0.text(4))
+            }.first
             let changed = try db.run(
                 """
                 UPDATE browsers SET name = ?, group_id = ?, note = ?, os = ?, language = ?, fingerprint = ?, disable_cors = ?,
-                                    proxy_scheme = ?, proxy_host = ?, proxy_port = ?, proxy_username = ?, proxy_password = ?
+                                    proxy_scheme = ?, proxy_host = ?, proxy_port = ?, proxy_username = ?, proxy_password = ?,
+                                    follow_proxy_language = ?, follow_proxy_timezone = ?
                 WHERE id = ?
                 """,
                 [
                     .text(fields.name), draft.groupID.map(SQLValue.text) ?? .null, .text(fields.note),
                     .text(draft.os.rawValue), .text(fields.language), fields.fingerprintJSON.map(SQLValue.text) ?? .null,
                     .integer(draft.disableCors ? 1 : 0),
-                ] + Self.proxyColumns(fields.proxy) + [.text(id)]
+                ] + Self.proxyColumns(fields.proxy)
+                  + [.integer(draft.followProxyLanguage ? 1 : 0), .integer(draft.followProxyTimezone ? 1 : 0), .text(id)]
             )
             guard changed == 1 else { throw BrowserLibraryError.browserNotFound }
+            if let oldProxy, oldProxy != fields.proxy {
+                try db.run("UPDATE browsers SET exit_ip = NULL, exit_checked_at = NULL, exit_error = NULL WHERE id = ?", [.text(id)])
+            }
         }
     }
     /// 记录最近打开时间。
@@ -325,6 +380,19 @@ enum BrowserSchema {
             password TEXT NOT NULL DEFAULT '',
             created_at REAL NOT NULL
         );
+        """,
+        // v4：语言 / 时区跟随出口 IP、最近一次出口检测
+        """
+        ALTER TABLE browsers ADD COLUMN follow_proxy_language INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE browsers ADD COLUMN follow_proxy_timezone INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE browsers ADD COLUMN exit_ip TEXT;
+        ALTER TABLE browsers ADD COLUMN exit_country TEXT;
+        ALTER TABLE browsers ADD COLUMN exit_region TEXT;
+        ALTER TABLE browsers ADD COLUMN exit_city TEXT;
+        ALTER TABLE browsers ADD COLUMN exit_timezone TEXT;
+        ALTER TABLE browsers ADD COLUMN exit_latency_ms INTEGER;
+        ALTER TABLE browsers ADD COLUMN exit_checked_at REAL;
+        ALTER TABLE browsers ADD COLUMN exit_error TEXT;
         """,
     ]
 

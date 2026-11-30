@@ -37,6 +37,13 @@ struct BrowserEditorView: View {
     @State private var stashedProxy: ProxyConfig?
     @State private var proxyPaste = ""
     @State private var proxyPasteError: String?
+    @State private var proxyTest: ProxyTestState = .idle
+
+    private enum ProxyTestState: Equatable {
+        case idle, testing
+        case ok(ExitCheck)
+        case failed(String)
+    }
     @State private var errorMessage: String?
     @State private var confirmingDiscard = false
     @FocusState private var nameFocused: Bool
@@ -100,6 +107,8 @@ struct BrowserEditorView: View {
                             language: draft.language,
                             fingerprint: fingerprint,
                             proxy: draft.proxy,
+                            followLanguage: draft.followProxyLanguage,
+                            followTimezone: draft.followProxyTimezone,
                             onRandomize: randomizeAll
                         )
                         .frame(width: Self.previewWidth)
@@ -112,6 +121,7 @@ struct BrowserEditorView: View {
         .toolbar { toolbar }
         .background(WindowTitleHider())
         .onAppear { if !isEditing { nameFocused = true } }
+        .onChange(of: draft.proxy) { _ in if proxyTest != .testing { proxyTest = .idle } }
         .onChange(of: model.groups) { groups in
             if let id = draft.groupID, !groups.contains(where: { $0.id == id }) { draft.groupID = nil }
         }
@@ -420,10 +430,51 @@ struct BrowserEditorView: View {
                     .textFieldStyle(.roundedBorder)
                     .labelsHidden()
             }
+            FieldRow("连通性") {
+                HStack(spacing: 10) {
+                    Button(action: testProxy) {
+                        Label("测试", systemImage: "bolt")
+                    }
+                    .controlSize(.small)
+                    .disabled(proxyTest == .testing || (draft.proxy?.host.trimmingCharacters(in: .whitespaces).isEmpty ?? true))
+                    proxyTestResult
+                }
+            }
         } else {
             FieldRow("") {
                 HelpText("直连本机网络。也可以粘贴代理串、或从代理库选择。")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var proxyTestResult: some View {
+        switch proxyTest {
+        case .idle:
+            HelpText("经这条代理访问 IP 查询服务，显示出口 IP、地区与延迟")
+        case .testing:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("测试中…").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        case .ok(let check):
+            Label("\(check.ip) · \(check.placeLabel) · \(check.latencyMs) ms", systemImage: "checkmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.green)
+                .textSelection(.enabled)
+        case .failed(let message):
+            Label(message, systemImage: "xmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.red)
+                .lineLimit(2)
+        }
+    }
+
+    private func testProxy() {
+        proxyTest = .testing
+        let proxy = draft.proxy
+        Task {
+            do { proxyTest = .ok(try await model.testProxy(proxy)) } catch { proxyTest = .failed(error.localizedDescription) }
         }
     }
 
@@ -459,7 +510,7 @@ struct BrowserEditorView: View {
         }
         FieldRow("语言") {
             HStack(spacing: 10) {
-                followProxySegment
+                followProxySegment($draft.followProxyLanguage)
                 Picker("语言", selection: $draft.language) {
                     ForEach(including(draft.language, in: FingerprintGenerator.languages), id: \.self) { code in
                         Text(languageLabel(code)).tag(code)
@@ -467,11 +518,13 @@ struct BrowserEditorView: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+                .disabled(draft.followProxyLanguage)
+                if draft.followProxyLanguage { HelpText("启动前按出口 IP 所在国家设置") }
             }
         }
         FieldRow("时区") {
             HStack(spacing: 10) {
-                followProxySegment
+                followProxySegment($draft.followProxyTimezone)
                 Picker("时区", selection: timezoneBinding) {
                     ForEach(including(fingerprint.timezone, in: FingerprintGenerator.timezones), id: \.self) { zone in
                         Text(timezoneLabel(zone)).tag(zone)
@@ -479,6 +532,8 @@ struct BrowserEditorView: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+                .disabled(draft.followProxyTimezone)
+                if draft.followProxyTimezone { HelpText("启动前按出口 IP 设置") }
             }
         }
         FieldRow("分辨率") {
@@ -592,11 +647,11 @@ struct BrowserEditorView: View {
         }
     }
 
-    /// 语言、时区的「跟随代理 IP」要等代理功能上线，目前固定为自定义。
-    private var followProxySegment: some View {
-        SegmentedChoice(selection: .constant(1), options: [
-            SegmentOption(value: 0, title: "跟随代理 IP", isEnabled: false, help: Theme.comingSoon),
-            SegmentOption(value: 1, title: "自定义"),
+    /// 语言、时区的「跟随代理 IP」：启动前检测出口 IP，按结果改写。没有代理时跟随本机出口。
+    private func followProxySegment(_ binding: Binding<Bool>) -> some View {
+        SegmentedChoice(selection: binding, options: [
+            SegmentOption(value: true, title: "跟随代理 IP", help: "启动前检测出口 IP，按所在地设置"),
+            SegmentOption(value: false, title: "自定义"),
         ])
     }
 
@@ -694,6 +749,8 @@ struct BrowserEditorView: View {
         let source = model.draftForDuplicating(browser)
         draft.proxy = source.proxy
         draft.disableCors = source.disableCors
+        draft.followProxyLanguage = source.followProxyLanguage
+        draft.followProxyTimezone = source.followProxyTimezone
         draft.os = source.os
         draft.language = source.language
         if let copied = source.fingerprint { fingerprint = copied }

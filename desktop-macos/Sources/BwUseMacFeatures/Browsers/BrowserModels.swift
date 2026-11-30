@@ -51,6 +51,11 @@ public struct BrowserProfile: Identifiable, Hashable, Sendable {
     public var proxy: ProxyConfig?
     /// 启动时加 `--disable-web-security`，仅调试用。
     public var disableCors: Bool
+    /// 语言、时区跟随出口 IP（启动前检测后改写）。
+    public var followProxyLanguage: Bool
+    public var followProxyTimezone: Bool
+    /// 最近一次出口检测。
+    public var exit: ExitStatus?
     public let createdAt: Date
     public var lastOpenedAt: Date?
 
@@ -58,6 +63,7 @@ public struct BrowserProfile: Identifiable, Hashable, Sendable {
         id: String, serial: Int, name: String, groupID: String?, note: String, os: BrowserOS,
         language: String = BrowserDraft.defaultLanguage, fingerprint: Fingerprint? = nil,
         proxy: ProxyConfig? = nil, disableCors: Bool = false,
+        followProxyLanguage: Bool = false, followProxyTimezone: Bool = false, exit: ExitStatus? = nil,
         createdAt: Date, lastOpenedAt: Date?
     ) {
         self.id = id
@@ -70,6 +76,9 @@ public struct BrowserProfile: Identifiable, Hashable, Sendable {
         self.fingerprint = fingerprint
         self.proxy = proxy
         self.disableCors = disableCors
+        self.followProxyLanguage = followProxyLanguage
+        self.followProxyTimezone = followProxyTimezone
+        self.exit = exit
         self.createdAt = createdAt
         self.lastOpenedAt = lastOpenedAt
     }
@@ -88,11 +97,14 @@ public struct BrowserDraft: Equatable, Sendable {
     /// 含密码的完整代理配置；nil 表示直连。
     public var proxy: ProxyConfig?
     public var disableCors: Bool
+    public var followProxyLanguage: Bool
+    public var followProxyTimezone: Bool
 
     public init(
         name: String = "", groupID: String? = nil, note: String = "", os: BrowserOS = .macOS,
         language: String = BrowserDraft.defaultLanguage, fingerprint: Fingerprint? = nil,
-        proxy: ProxyConfig? = nil, disableCors: Bool = false
+        proxy: ProxyConfig? = nil, disableCors: Bool = false,
+        followProxyLanguage: Bool = false, followProxyTimezone: Bool = false
     ) {
         self.name = name
         self.groupID = groupID
@@ -102,15 +114,21 @@ public struct BrowserDraft: Equatable, Sendable {
         self.fingerprint = fingerprint
         self.proxy = proxy
         self.disableCors = disableCors
+        self.followProxyLanguage = followProxyLanguage
+        self.followProxyTimezone = followProxyTimezone
     }
 
     public init(_ profile: BrowserProfile) {
         self.init(
             name: profile.name, groupID: profile.groupID, note: profile.note, os: profile.os,
             language: profile.language, fingerprint: profile.fingerprint,
-            proxy: profile.proxy, disableCors: profile.disableCors
+            proxy: profile.proxy, disableCors: profile.disableCors,
+            followProxyLanguage: profile.followProxyLanguage, followProxyTimezone: profile.followProxyTimezone
         )
     }
+
+    /// 启动前是否需要检测出口：配了代理，或者语言 / 时区要跟随出口 IP。
+    public var needsExitCheck: Bool { proxy != nil || followProxyLanguage || followProxyTimezone }
 }
 
 public enum BrowserLibraryError: Error, LocalizedError, Equatable {
@@ -136,4 +154,9 @@ public enum BrowserLibraryError: Error, LocalizedError, Equatable {
             "数据库版本为 \(found)，当前客户端最高支持 \(supported)，请升级客户端"
         }
     }
+}
+
+extension BrowserProfile {
+    /// 启动前是否需要检测出口：配了代理，或者语言 / 时区要跟随出口 IP。
+    public var needsExitCheck: Bool { proxy != nil || followProxyLanguage || followProxyTimezone }
 }

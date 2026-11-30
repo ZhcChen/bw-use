@@ -16,6 +16,10 @@ public final class BrowserLibraryModel: ObservableObject {
     @Published public private(set) var runningIDs: Set<String> = []
     /// 启动中、运行中、停止中的浏览器状态。
     @Published public private(set) var runStates: [String: BrowserRunState] = [:]
+    /// 正在检测出口 IP 的浏览器（启动前检测或手动检测）。
+    @Published public private(set) var checkingIDs: Set<String> = []
+    /// 出口检测服务（测试时替换）。
+    var exitChecker: @Sendable (ProxyConfig?) async throws -> ExitCheck = { try await ProxyChecker.check(proxy: $0) }
     @Published public var tableSelection: Set<BrowserProfile.ID> = []
     @Published public var errorMessage: String?
 
@@ -66,9 +70,13 @@ public final class BrowserLibraryModel: ObservableObject {
     public func launch(_ ids: Set<BrowserProfile.ID>) async {
         guard let runtime else { return }
         var failures: [String] = []
-        for original in browsers where ids.contains(original.id) && runStates[original.id] == nil {
+        for original in browsers where ids.contains(original.id) && runStates[original.id] == nil && !checkingIDs.contains(original.id) {
             var browser = original
             do {
+                // 启动前检测出口：代理不通就不启动（避免直连暴露真实 IP）；开了跟随的按出口 IP 改写语言、时区
+                if browser.needsExitCheck {
+                    browser = try await prepareExit(browser)
+                }
                 // 早期创建、还没有指纹的浏览器：按其系统补生成一套并保存，再启动
                 if browser.fingerprint == nil {
                     let draft = draftForEditing(browser)
@@ -88,6 +96,73 @@ public final class BrowserLibraryModel: ObservableObject {
 
     public func stop(_ ids: Set<BrowserProfile.ID>) async {
         await runtime?.stop(ids)
+    }
+
+    // MARK: 出口检测
+
+    /// 启动前检测，返回按跟随设置改写后的浏览器；代理不可用时抛错。
+    private func prepareExit(_ browser: BrowserProfile) async throws -> BrowserProfile {
+        var result = browser
+        checkingIDs.insert(browser.id)
+        defer { checkingIDs.remove(browser.id) }
+        do {
+            let check = try await exitChecker(browser.proxy)
+            try? repository?.recordExit(id: browser.id, .ok(check))
+            var language: String?
+            var fingerprint: Fingerprint?
+            if browser.followProxyLanguage, !check.countryCode.isEmpty {
+                language = check.suggestedLanguage
+                result.language = check.suggestedLanguage
+            }
+            if browser.followProxyTimezone, !check.timezone.isEmpty, var fp = result.fingerprint {
+                fp.follow(timezone: check.timezone)
+                fingerprint = fp
+                result.fingerprint = fp
+            }
+            if language != nil || fingerprint != nil {
+                try repository?.applyFollow(id: browser.id, language: language, fingerprint: fingerprint)
+                log.write(.info, "proxy", "已按出口 IP 设置语言 / 时区", "id=\(browser.id) ip=\(check.ip) lang=\(result.language) tz=\(result.fingerprint?.timezone ?? "")")
+            }
+            result.exit = .ok(check)
+            return result
+        } catch {
+            try? repository?.recordExit(id: browser.id, .failed(message: error.localizedDescription, at: Date()))
+            log.write(.warn, "proxy", "出口检测失败：\(error.localizedDescription)", "id=\(browser.id)")
+            // 没有代理（只是跟随本机出口）时检测失败不阻止启动，沿用现有语言与时区
+            guard browser.proxy == nil else { throw error }
+            return result
+        }
+    }
+
+    /// 手动检测出口 IP（可多选，并行执行）。
+    public func checkExit(_ ids: Set<BrowserProfile.ID>) async {
+        let targets = browsers.filter { ids.contains($0.id) && !checkingIDs.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        checkingIDs.formUnion(targets.map(\.id))
+        let checker = exitChecker
+        let results = await withTaskGroup(of: (String, ExitStatus).self) { group in
+            for browser in targets {
+                let proxy = browser.proxy
+                let id = browser.id
+                group.addTask {
+                    do { return (id, .ok(try await checker(proxy))) } catch {
+                        return (id, .failed(message: error.localizedDescription, at: Date()))
+                    }
+                }
+            }
+            var collected: [(String, ExitStatus)] = []
+            for await item in group { collected.append(item) }
+            return collected
+        }
+        for (id, status) in results { try? repository?.recordExit(id: id, status) }
+        checkingIDs.subtract(targets.map(\.id))
+        reload()
+    }
+
+    /// 编辑页「测试」：检测尚未保存的代理配置。
+    public func testProxy(_ proxy: ProxyConfig?) async throws -> ExitCheck {
+        if let issue = proxy?.trimmed().validationIssue() { throw ProxyCheckError(message: issue) }
+        return try await exitChecker(proxy?.trimmed())
     }
 
     // MARK: 派生数据

@@ -77,6 +77,8 @@ final class FakeUpstream: @unchecked Sendable {
     enum Kind { case http, socks5 }
     let kind: Kind
     let listener: NWListener
+    /// 普通 HTTP 请求的响应体（出口检测测试返回 JSON）。
+    var plainBody = "ok"
     let queue = DispatchQueue(label: "fake-upstream")
     private(set) var connectTargets: [String] = []
     private(set) var plainRequests: [String] = []
@@ -130,7 +132,8 @@ final class FakeUpstream: @unchecked Sendable {
                         try await link.send(Data("HTTP/1.1 200 OK\r\n\r\n".utf8))
                     } else {
                         record(line, plain: true)
-                        try await link.send(Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".utf8))
+                        let body = Data(plainBody.utf8)
+                        try await link.send(Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n".utf8) + body)
                         link.cancel(); return
                     }
                 case .socks5:

@@ -312,11 +312,15 @@ struct BrowserListView: View {
 
     private var statusColumn: some TableColumnContent<BrowserProfile, Never> {
         TableColumn("状态") { browser in
-            switch model.runState(of: browser.id) {
-            case .running: StatusPill(title: "运行中", color: Theme.green)
-            case .launching: StatusPill(title: "启动中", color: .orange)
-            case .stopping: StatusPill(title: "停止中", color: .orange)
-            case nil: StatusPill(title: "已停止", color: .secondary)
+            if model.checkingIDs.contains(browser.id), model.runState(of: browser.id) == nil {
+                StatusPill(title: "检测中", color: .orange)
+            } else {
+                switch model.runState(of: browser.id) {
+                case .running: StatusPill(title: "运行中", color: Theme.green)
+                case .launching: StatusPill(title: "启动中", color: .orange)
+                case .stopping: StatusPill(title: "停止中", color: .orange)
+                case nil: StatusPill(title: "已停止", color: .secondary)
+                }
             }
         }
         .width(min: 72, ideal: 78)
@@ -354,14 +358,9 @@ struct BrowserListView: View {
 
     private var exitIPColumn: some TableColumnContent<BrowserProfile, Never> {
         TableColumn("出口 IP / 地区") { browser in
-            // 出口 IP 检测随代理测试功能上线；目前只区分是否走代理
-            if browser.proxy != nil {
-                TwoLineCell(title: "未检测", detail: "启动时检测", titleIsSecondary: true)
-            } else {
-                TwoLineCell(title: "本机网络", detail: "未使用代理", titleIsSecondary: true)
-            }
+            ExitCell(browser: browser, checking: model.checkingIDs.contains(browser.id))
         }
-        .width(min: 84, ideal: 96)
+        .width(min: 120, ideal: 170)
     }
 
     private var kernelColumn: some TableColumnContent<BrowserProfile, Never> {
@@ -402,7 +401,7 @@ struct BrowserListView: View {
     }
     private func actionCell(_ browser: BrowserProfile) -> some View {
         HStack(spacing: 2) {
-            RunButton(state: model.runState(of: browser.id)) {
+            RunButton(state: model.runState(of: browser.id), checking: model.checkingIDs.contains(browser.id)) {
                 let id = browser.id
                 if model.runState(of: id) == nil {
                     Task { await model.launch([id]) }
@@ -448,6 +447,8 @@ struct BrowserListView: View {
         if !active.isEmpty {
             Button(ids.count > 1 ? "停止 \(active.count) 个" : "停止") { Task { await model.stop(active) } }
         }
+        Button(ids.count > 1 ? "检测 \(ids.count) 个的出口 IP" : "检测出口 IP") { Task { await model.checkExit(ids) } }
+            .disabled(ids.allSatisfy { model.checkingIDs.contains($0) })
         Divider()
         if ids.count == 1, let id = ids.first {
             Button("编辑…") { onEdit(id) }
@@ -834,11 +835,16 @@ private struct BulkBarClearance: ViewModifier {
 /// 列表行的启动 / 停止按钮（对应设计稿 `.run-btn`）。
 struct RunButton: View {
     let state: BrowserRunState?
+    var checking = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
+                if checking && state == nil {
+                    ProgressView().controlSize(.mini)
+                    Text("检测中")
+                } else {
                 switch state {
                 case .launching, .stopping:
                     ProgressView().controlSize(.mini)
@@ -850,6 +856,7 @@ struct RunButton: View {
                     Image(systemName: "play.fill").imageScale(.small)
                     Text("启动")
                 }
+                }
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(foreground)
@@ -858,12 +865,13 @@ struct RunButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(state == .launching || state == .stopping)
+        .disabled(state == .launching || state == .stopping || (checking && state == nil))
         .help(state == nil ? "启动浏览器" : "停止浏览器")
     }
 
     private var foreground: Color {
-        switch state {
+        if checking && state == nil { return .orange }
+        return switch state {
         case .running: Theme.red
         case .launching, .stopping: .orange
         case nil: .white
@@ -871,10 +879,60 @@ struct RunButton: View {
     }
 
     private var background: Color {
-        switch state {
+        if checking && state == nil { return Color.orange.opacity(0.14) }
+        return switch state {
         case .running: Theme.red.opacity(0.12)
         case .launching, .stopping: Color.orange.opacity(0.14)
         case nil: Color.accentColor
         }
+    }
+}
+
+/// 列表的「出口 IP / 地区」单元格。
+struct ExitCell: View {
+    let browser: BrowserProfile
+    let checking: Bool
+
+    var body: some View {
+        if checking {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("检测中").font(.system(size: 12.5)).foregroundStyle(.secondary)
+            }
+        } else {
+            switch browser.exit {
+            case .ok(let check):
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: check.ip)
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+                    HStack(spacing: 4) {
+                        Text(check.placeLabel.isEmpty ? "未知地区" : check.placeLabel)
+                        Text("·")
+                        Text("\(check.latencyMs) ms").foregroundStyle(latencyColor(check.latencyMs))
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                .help("\(check.ip) · \([check.city, check.region, check.countryCode].filter { !$0.isEmpty }.joined(separator: ", ")) · \(check.timezone) · 检测于 \(check.checkedAt.formatted(date: .abbreviated, time: .shortened))")
+            case .failed(let message, _):
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("检测失败").font(.system(size: 12.5)).foregroundStyle(Theme.red)
+                    Text(message).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .help(message)
+            case nil:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(browser.proxy == nil ? "本机网络" : "未检测").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Text(browser.proxy == nil ? "未使用代理" : "启动时检测").font(.system(size: 11)).foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    private func latencyColor(_ ms: Int) -> Color {
+        ms < 300 ? Theme.green : ms < 800 ? .orange : Theme.red
     }
 }

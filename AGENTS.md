@@ -34,6 +34,7 @@ bw-use 是浏览器多开与指纹管理工具，正在从旧版 B/S 架构（�
   - 不开 App Sandbox，目前 ad-hoc 签名；Developer ID 签名与公证在发布前另行处理。
   - 启动浏览器（`Chrome/`）：用本机 Google Chrome，每个浏览器 `--user-data-dir=<数据目录>/profiles/<id>`、`--use-mock-keychain`；运行状态以进程列表为准（主进程参数带该目录且无 `--type=`）；带认证的代理由应用内本地转发（`Proxies/ProxyBridge.swift`）；退出应用时先关闭全部浏览器。
   - 指纹注入（`Chrome/FingerprintInjector.swift`、`FingerprintScript.swift`）：Chrome 带 `--remote-debugging-pipe`（不开端口）与 `--no-startup-window` 启动，先经管道开启自动附加（新目标暂停），UA 与 Client Hints、语言、时区、CPU 用 CDP Emulation，其余属性用 `Page.addScriptToEvaluateOnNewDocument` 注入（需先 `Page.enable`）；网页标签先以 `about:blank` 打开、注入完成后再跳转；标签页由应用记录在 `<profile>/bw-use-tabs.json`，下次启动恢复（不用 Chrome 自带的恢复，它会在注入前加载页面）。不调用 `Runtime.enable`。
+  - 出口检测（`Proxies/ProxyChecker.swift`）：经与浏览器相同的代理链路（带认证时走本地转发）访问 `https://ipinfo.io/json`；配了代理或开了「跟随代理 IP」的浏览器启动前检测，代理不通则不启动；跟随时按出口改写语言（`LocaleGuess`）与时区。单元测试替换 `exitChecker`，不访问外网。
   - 测试用假 Chrome：环境变量 `BW_USE_CHROME_EXECUTABLE` 指定可执行文件；真实 Chrome 集成测试默认跳过，手动执行 `BW_USE_REAL_CHROME_TEST=1 swift test --package-path desktop-macos --filter "RealChrome|FingerprintInjection"`（无头、临时数据目录，含逐项指纹核对）；有界面检查 `BW_USE_REAL_CHROME_GUI_TEST=1 … --filter RealChromeGUI`（屏幕上会短暂出现 Chrome 窗口）。
   - 开发验收不得启动导入进来的真实浏览器（profile），一律用临时数据目录里新建的浏览器。
 - **ui**：客户端界面以本模块的设计稿为准，先改设计稿、确认后再在客户端实现。设计稿不引入框架、不加构建步骤、不访问网络；颜色、间距等改动只改 `styles.css` 里的设计令牌；示例数据只用虚构内容。信息架构参考 RoxyBrowser，但视觉与品牌保持原创。验收用 Playwright 无头 Chromium 截图，截图放临时目录、用完删除。
