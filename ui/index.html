@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>bw-use 设计稿</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- 设计稿控制条：切换页面、主题、列表状态与弹窗，不属于应用界面 -->
+  <div class="design-bar">
+    <strong>bw-use · macOS 设计稿</strong>
+    <div class="db-group">页面
+      <select id="db-screen">
+        <option value="browsers">浏览器列表</option>
+        <option value="editor-create">新建浏览器</option>
+        <option value="editor-edit">编辑浏览器</option>
+        <option value="proxies">代理库</option>
+        <option value="temp">临时浏览器</option>
+        <option value="logs">日志</option>
+        <option value="settings">设置</option>
+      </select>
+    </div>
+    <div class="db-group">列表状态
+      <select id="db-list">
+        <option value="normal">正常</option>
+        <option value="empty">空（首次启动）</option>
+        <option value="selected">多选</option>
+      </select>
+    </div>
+    <div class="db-group">弹窗
+      <select id="db-sheet">
+        <option value="">无</option>
+        <option value="groups">管理分组</option>
+        <option value="proxy">添加代理</option>
+        <option value="move">移动到分组</option>
+        <option value="delete">删除确认</option>
+        <option value="import-1">从旧版导入 · 选择目录</option>
+        <option value="import-2">从旧版导入 · 扫描结果</option>
+        <option value="import-3">从旧版导入 · 进行中</option>
+        <option value="import-4">从旧版导入 · 完成</option>
+      </select>
+    </div>
+    <button id="db-theme" type="button">切换到深色</button>
+    <span class="db-note">示例数据均为虚构 · 直接用浏览器打开，无需服务</span>
+  </div>
+
+  <div class="window" id="app"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- bw-use 应用图标：两个交叠的圆代表同一个人的多个浏览器分身。底板按 macOS 图标网格（1024 画布、824 底板、圆角 185.4）绘制 -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3D8BFF"/>
+      <stop offset="1" stop-color="#0047D6"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#plate)"/>
+  <circle cx="430" cy="512" r="210" fill="#FFFFFF"/>
+  <circle cx="594" cy="512" r="190" fill="none" stroke="#FFFFFF" stroke-width="40"/>
+  <path d="M536.4 331 A210 210 0 0 1 536.4 693 A190 190 0 0 1 536.4 331 Z" fill="#9CC3FF"/>
+</svg>

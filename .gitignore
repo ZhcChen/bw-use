@@ -1,46 +1,43 @@
-# dependencies (bun install)
-node_modules/
-
-# output
-out/
-dist/
-*.tgz
-
-# code coverage
-coverage/
-*.lcov
-
-# logs
-logs/
-*.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
-
-# dotenv environment variable files
-.env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
-
-# caches
-.eslintcache
-.cache/
-*.tsbuildinfo
-
-# IntelliJ based IDEs
-.idea/
-
-# Finder (MacOS) folder config
+# 系统与编辑器
 .DS_Store
+.idea/
+.vscode/
+*.swp
 
-# browser profile data
-data/
+# 运行时数据（旧版 B/S 的正式数据，只读，不进版本库）
+/data/
 
-# local browser automation artifacts
+# 环境变量与密钥
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+# 本地临时产物
+/tmp/
 .playwright-mcp/
-tmp/
+*.log
 
-# local review screenshots
-tmp-*.png
-task*-*.png
-readonly-remote-live.png
+# JS / TS（api、admin）
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.wrangler/
+
+# Swift / Xcode（desktop-macos）
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+
+# .NET / WPF（desktop-windows）
+bin/
+obj/
+*.user
+.vs/
+
+# 构建产物（Makefile 目标输出）
+/.artifacts/

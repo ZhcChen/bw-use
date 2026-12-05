@@ -1,0 +1,8 @@
+# SwiftPM / Xcode 本地产物（Make 目标的 DerivedData 在仓库根 .artifacts/desktop-macos/，已由根 .gitignore 忽略）
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+# Xcode 打开工程时生成
+*.xcodeproj/project.xcworkspace/

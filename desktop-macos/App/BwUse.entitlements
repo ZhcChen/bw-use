@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- 不开 App Sandbox：需要带任意参数启动 Chrome、读写 profile 目录与 Dock 设置（见仓库根 AGENTS.md）。 -->
+<dict/>
+</plist>

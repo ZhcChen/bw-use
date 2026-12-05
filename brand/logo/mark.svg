@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="220 302 584 420">
+  <!-- bw-use 图形标志（无底板），用于浅色背景 -->
+  <circle cx="430" cy="512" r="210" fill="#0A6CFF"/>
+  <circle cx="594" cy="512" r="190" fill="none" stroke="#0A6CFF" stroke-width="40"/>
+  <path d="M536.4 331 A210 210 0 0 1 536.4 693 A190 190 0 0 1 536.4 331 Z" fill="#9CC3FF"/>
+</svg>
